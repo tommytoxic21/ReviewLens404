@@ -596,6 +596,25 @@ describe('App', () => {
     expect(targetsApi.create).not.toHaveBeenCalled();
   });
 
+  it('rejects a malformed source URL before creating a target', async () => {
+    authState.signedIn = true;
+    vi.mocked(targetsApi.list).mockResolvedValue([]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
+    fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
+      target: { value: 'not a URL' },
+    });
+    fireEvent.submit(
+      screen.getByRole('button', { name: 'Save place' }).closest('form')!,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter a valid Google Maps URL.',
+    );
+    expect(targetsApi.create).not.toHaveBeenCalled();
+  });
+
   it('rejects a whitespace-only analysis name instead of silently defaulting', async () => {
     authState.signedIn = true;
     vi.mocked(targetsApi.list).mockResolvedValue([]);

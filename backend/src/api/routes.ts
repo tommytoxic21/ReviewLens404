@@ -18,6 +18,7 @@ import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
 import {
   createSavedAnalysis,
   listSavedAnalysesForOwner,
+  renameSavedAnalysisForOwner,
   requireSavedAnalysisForOwner,
   type CreateSavedAnalysisInput,
 } from '../analyses/savedAnalysisRepository.js';
@@ -184,6 +185,33 @@ export async function registerApiRoutes(
         database,
         authenticationContext(request),
         request.params.analysisId,
+      );
+      return { analysis: savedAnalysisResponse(analysis) };
+    },
+  );
+
+  app.patch<{ Params: AnalysisParameters; Body: unknown }>(
+    '/analyses/:analysisId',
+    async (request) => {
+      const body = request.body;
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== 'name') ||
+        !('name' in body) ||
+        typeof body.name !== 'string'
+      ) {
+        throw new RequestValidationError(
+          'Only a string analysis name can be updated.',
+        );
+      }
+
+      const analysis = await renameSavedAnalysisForOwner(
+        database,
+        authenticationContext(request),
+        request.params.analysisId,
+        { name: body.name },
       );
       return { analysis: savedAnalysisResponse(analysis) };
     },

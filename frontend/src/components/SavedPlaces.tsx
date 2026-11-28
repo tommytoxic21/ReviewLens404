@@ -7,6 +7,7 @@ interface SavedPlacesProps {
   onOpen: (id: string) => void;
   onAdd: () => void;
   onDelete: (analysis: SavedAnalysis) => void;
+  onRename: (analysis: SavedAnalysis, name: string) => Promise<boolean>;
   deletingId?: string | null;
 }
 
@@ -24,10 +25,15 @@ export default function SavedPlaces({
   onOpen,
   onAdd,
   onDelete,
+  onRename,
   deletingId = null,
 }: SavedPlacesProps) {
   const [query, setQuery] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState('');
   const filtered = analyses.filter((analysis) =>
     `${analysis.name} ${analysis.sourceReference}`
       .toLowerCase()
@@ -173,6 +179,88 @@ export default function SavedPlaces({
                       </span>
                     </span>
                   </button>
+                  {editingId === analysis.id ? (
+                    <form
+                      className="saved-place-card__rename"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const trimmedName = renameName.trim();
+                        if (!trimmedName) {
+                          setRenameError('Analysis name cannot be empty.');
+                          return;
+                        }
+                        if (trimmedName.length > 200) {
+                          setRenameError(
+                            'Analysis name must not exceed 200 characters.',
+                          );
+                          return;
+                        }
+                        setRenamingId(analysis.id);
+                        setRenameError('');
+                        try {
+                          if (await onRename(analysis, trimmedName)) {
+                            setEditingId(null);
+                            setRenameName('');
+                          }
+                        } finally {
+                          setRenamingId(null);
+                        }
+                      }}
+                    >
+                      <label htmlFor={`rename-analysis-${analysis.id}`}>
+                        Analysis name
+                      </label>
+                      <input
+                        id={`rename-analysis-${analysis.id}`}
+                        value={renameName}
+                        maxLength={200}
+                        onChange={(event) => setRenameName(event.target.value)}
+                        disabled={renamingId !== null}
+                      />
+                      {renameError && (
+                        <span
+                          className="saved-place-card__rename-error"
+                          role="alert"
+                        >
+                          {renameError}
+                        </span>
+                      )}
+                      <span className="saved-place-card__rename-actions">
+                        <button
+                          type="button"
+                          className="saved-place-card__rename-cancel"
+                          onClick={() => {
+                            setEditingId(null);
+                            setRenameError('');
+                          }}
+                          disabled={renamingId !== null}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="saved-place-card__rename-save"
+                          disabled={renamingId !== null}
+                        >
+                          {renamingId === analysis.id ? 'Saving…' : 'Save name'}
+                        </button>
+                      </span>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="saved-place-card__rename-button"
+                      aria-label={`Rename ${analysis.name}`}
+                      onClick={() => {
+                        setEditingId(analysis.id);
+                        setRenameName(analysis.name);
+                        setRenameError('');
+                      }}
+                      disabled={deletingId !== null || renamingId !== null}
+                    >
+                      Rename
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="saved-place-card__delete"

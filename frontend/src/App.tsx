@@ -255,6 +255,31 @@ function Workspace() {
     }
   };
 
+  const renameAnalysis = async (
+    analysis: SavedAnalysis,
+    newName: string,
+  ): Promise<boolean> => {
+    setError('');
+    setNotice('');
+    try {
+      const renamed = await targetsApi.renameAnalysis(
+        await token(),
+        analysis.id,
+        newName,
+      );
+      setAnalyses((current) =>
+        current.map((item) => (item.id === renamed.id ? renamed : item)),
+      );
+      setNotice('Analysis renamed successfully.');
+      return true;
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not rename this analysis.',
+      );
+      return false;
+    }
+  };
+
   const ingest = async () => {
     if (!active) return;
     const targetId = active.id;
@@ -593,6 +618,7 @@ function Workspace() {
             );
             if (target) void deletePlace(target);
           }}
+          onRename={renameAnalysis}
           deletingId={deletingId}
         />
       )}

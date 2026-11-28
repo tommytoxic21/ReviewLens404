@@ -9,6 +9,10 @@ export interface CreateSavedAnalysisInput {
   analysisTargetId: string;
 }
 
+export interface RenameSavedAnalysisInput {
+  name: string;
+}
+
 export class SavedAnalysisValidationError extends Error {
   readonly statusCode = 400;
 
@@ -107,4 +111,33 @@ export async function requireSavedAnalysisForOwner(
 
   if (!analysis) throw new SavedAnalysisAccessError();
   return analysis;
+}
+
+export async function renameSavedAnalysisForOwner(
+  db: Database,
+  authenticationContext: AuthenticationContext,
+  analysisId: string,
+  input: RenameSavedAnalysisInput,
+): Promise<SavedAnalysis> {
+  const name = input.name.trim();
+  if (!name) {
+    throw new SavedAnalysisValidationError(
+      'Analysis name must contain at least one non-whitespace character.',
+    );
+  }
+  if (name.length > 200) {
+    throw new SavedAnalysisValidationError(
+      'Analysis name must not exceed 200 characters.',
+    );
+  }
+
+  await requireSavedAnalysisForOwner(db, authenticationContext, analysisId);
+  const [renamed] = await db
+    .update(savedAnalyses)
+    .set({ name })
+    .where(eq(savedAnalyses.id, analysisId))
+    .returning();
+
+  if (!renamed) throw new SavedAnalysisAccessError();
+  return renamed;
 }

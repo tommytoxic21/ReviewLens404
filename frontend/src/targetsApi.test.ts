@@ -103,6 +103,40 @@ describe('targetsApi', () => {
     ]);
   });
 
+  it('renames a saved analysis without changing its source association', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        analysis: {
+          id: 'analysis/1',
+          name: 'Renamed analysis',
+          sourceUrl: 'https://www.google.com/maps/place/Coffee',
+          analysisTargetId: 'target-1',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      targetsApi.renameAnalysis(
+        'verified-session-token',
+        'analysis/1',
+        'Renamed analysis',
+      ),
+    ).resolves.toEqual({
+      id: 'analysis/1',
+      name: 'Renamed analysis',
+      sourceReference: 'https://www.google.com/maps/place/Coffee',
+      analysisTargetId: 'target-1',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/analyses/analysis%2F1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ name: 'Renamed analysis' }),
+      }),
+    );
+  });
+
   it('creates a target and saves its analysis with a display name', async () => {
     const fetchMock = vi
       .fn()

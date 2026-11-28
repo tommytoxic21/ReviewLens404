@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import SavedPlaces from './SavedPlaces';
 import type { SavedAnalysis } from '../targetsApi';
 
@@ -28,6 +34,7 @@ describe('SavedPlaces', () => {
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByText('2 analyses saved')).toBeInTheDocument();
@@ -43,6 +50,7 @@ describe('SavedPlaces', () => {
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
     fireEvent.change(
@@ -72,6 +80,7 @@ describe('SavedPlaces', () => {
         onOpen={onOpen}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
     fireEvent.click(
@@ -88,6 +97,7 @@ describe('SavedPlaces', () => {
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByRole('button', { name: 'Card view' })).toHaveAttribute(
@@ -113,6 +123,7 @@ describe('SavedPlaces', () => {
         onOpen={vi.fn()}
         onAdd={onAdd}
         onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByText('Your collection starts here')).toBeInTheDocument();
@@ -131,6 +142,7 @@ describe('SavedPlaces', () => {
         onOpen={onOpen}
         onAdd={vi.fn()}
         onDelete={onDelete}
+        onRename={vi.fn().mockResolvedValue(true)}
       />,
     );
 
@@ -147,6 +159,7 @@ describe('SavedPlaces', () => {
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={onDelete}
+        onRename={vi.fn().mockResolvedValue(true)}
         deletingId="target-joe"
       />,
     );
@@ -160,5 +173,72 @@ describe('SavedPlaces', () => {
     expect(
       screen.getByRole('button', { name: "Open Joe's Pizza dashboard" }),
     ).toBeDisabled();
+  });
+
+  it('submits the trimmed new name and keeps the editor open on failure', async () => {
+    const onRename = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={onRename}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Rename Joe's Pizza" }));
+    const input = screen.getByRole('textbox', { name: 'Analysis name' });
+    fireEvent.change(input, { target: { value: '  New display name  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    await waitFor(() => {
+      expect(onRename).toHaveBeenCalledWith(analyses[0], 'New display name');
+    });
+    expect(input).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('textbox', { name: 'Analysis name' }),
+      ).toBeNull();
+    });
+  });
+
+  it('rejects blank and overlong names and allows cancelling the editor', () => {
+    const onRename = vi.fn().mockResolvedValue(true);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={onRename}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Rename Joe's Pizza" }));
+    const input = screen.getByRole('textbox', { name: 'Analysis name' });
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Analysis name cannot be empty.',
+    );
+    expect(onRename).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(201) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Analysis name must not exceed 200 characters.',
+    );
+    expect(onRename).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByRole('textbox', { name: 'Analysis name' }),
+    ).not.toBeInTheDocument();
   });
 });

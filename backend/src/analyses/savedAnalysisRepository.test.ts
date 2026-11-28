@@ -43,9 +43,7 @@ const analysis: SavedAnalysis = {
 function createDatabase(rows: SavedAnalysis[] = [analysis]) {
   const returning = vi.fn();
   const values = vi.fn((value: Partial<SavedAnalysis>) => {
-    returning.mockResolvedValue(
-      rows[0] ? [{ ...rows[0], ...value }] : [],
-    );
+    returning.mockResolvedValue(rows[0] ? [{ ...rows[0], ...value }] : []);
     return { returning };
   });
   const insert = vi.fn().mockReturnValue({ values });
@@ -156,9 +154,9 @@ describe('saved analysis repository', () => {
   it('lists owned records and requires an analysis to belong to the owner', async () => {
     const database = createDatabase();
 
-    await expect(listSavedAnalysesForOwner(database.db, owner)).resolves.toEqual(
-      [analysis],
-    );
+    await expect(
+      listSavedAnalysesForOwner(database.db, owner),
+    ).resolves.toEqual([analysis]);
     expect(database.orderBy).toHaveBeenCalledOnce();
 
     await expect(

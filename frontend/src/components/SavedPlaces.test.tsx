@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import SavedPlaces from './SavedPlaces';
-import type { AnalysisTarget } from '../targetsApi';
+import type { SavedAnalysis } from '../targetsApi';
 
 afterEach(() => cleanup());
 
-const places: AnalysisTarget[] = [
+const analyses: SavedAnalysis[] = [
   {
     id: 'joe',
     name: "Joe's Pizza",
-    platform: 'google_maps',
     sourceReference: 'https://www.google.com/maps/place/joes-pizza',
+    analysisTargetId: 'target-joe',
   },
   {
     id: 'cafe',
     name: 'Riverside Café',
-    platform: 'google',
     sourceReference: 'https://maps.google.com/?q=riverside',
+    analysisTargetId: 'target-cafe',
   },
 ];
 
@@ -24,13 +24,13 @@ describe('SavedPlaces', () => {
   it('shows each saved place and the total count', () => {
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
       />,
     );
-    expect(screen.getByText('2 places saved')).toBeInTheDocument();
+    expect(screen.getByText('2 analyses saved')).toBeInTheDocument();
     expect(screen.getByText("Joe's Pizza")).toBeInTheDocument();
     expect(screen.getByText('Riverside Café')).toBeInTheDocument();
     expect(screen.getAllByText('Google Maps')).toHaveLength(2);
@@ -39,7 +39,7 @@ describe('SavedPlaces', () => {
   it('filters places by name and allows clearing a search with no results', () => {
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
@@ -68,7 +68,7 @@ describe('SavedPlaces', () => {
     const onOpen = vi.fn();
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={onOpen}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
@@ -78,13 +78,13 @@ describe('SavedPlaces', () => {
       screen.getByRole('button', { name: "Open Joe's Pizza dashboard" }),
     );
     expect(onOpen).toHaveBeenCalledOnce();
-    expect(onOpen).toHaveBeenCalledWith('joe');
+    expect(onOpen).toHaveBeenCalledWith('target-joe');
   });
 
   it('switches between card and list layouts', () => {
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={vi.fn()}
@@ -109,7 +109,7 @@ describe('SavedPlaces', () => {
     const onAdd = vi.fn();
     render(
       <SavedPlaces
-        targets={[]}
+        analyses={[]}
         onOpen={vi.fn()}
         onAdd={onAdd}
         onDelete={vi.fn()}
@@ -127,7 +127,7 @@ describe('SavedPlaces', () => {
     const onOpen = vi.fn();
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={onOpen}
         onAdd={vi.fn()}
         onDelete={onDelete}
@@ -135,7 +135,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: "Delete Joe's Pizza" }));
-    expect(onDelete).toHaveBeenCalledExactlyOnceWith(places[0]);
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(analyses[0]);
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -143,11 +143,11 @@ describe('SavedPlaces', () => {
     const onDelete = vi.fn();
     render(
       <SavedPlaces
-        targets={places}
+        analyses={analyses}
         onOpen={vi.fn()}
         onAdd={vi.fn()}
         onDelete={onDelete}
-        deletingId="joe"
+        deletingId="target-joe"
       />,
     );
 

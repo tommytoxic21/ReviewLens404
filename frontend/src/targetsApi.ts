@@ -9,6 +9,13 @@ export interface AnalysisTarget {
   reviews?: Review[];
 }
 
+export interface SavedAnalysis {
+  id: string;
+  name: string;
+  sourceReference: string;
+  analysisTargetId: string;
+}
+
 export interface Review {
   id: string;
   reviewText: string;
@@ -26,6 +33,13 @@ interface ApiAnalysisTarget {
   sourceUrl: string;
 }
 
+interface ApiSavedAnalysis {
+  id: string;
+  name: string;
+  sourceUrl: string;
+  analysisTargetId: string;
+}
+
 interface ApiIngestionAttempt {
   status: string;
   errorMessage: string | null;
@@ -41,6 +55,7 @@ interface ApiTargetWorkspace {
 
 export interface NewAnalysisTarget {
   name: string;
+  entityName: string;
   platform: 'google_maps';
   sourceReference: string;
 }
@@ -111,6 +126,18 @@ export const targetsApi = {
     );
     return response.targets.map((target) => toAnalysisTarget(target));
   },
+  listSavedAnalyses: async (token: string): Promise<SavedAnalysis[]> => {
+    const response = await request<{ analyses: ApiSavedAnalysis[] }>(
+      '/api/analyses',
+      token,
+    );
+    return response.analyses.map((analysis) => ({
+      id: analysis.id,
+      name: analysis.name,
+      sourceReference: analysis.sourceUrl,
+      analysisTargetId: analysis.analysisTargetId,
+    }));
+  },
   get: async (token: string, id: string) => {
     const response = await request<ApiTargetWorkspace>(
       `/api/analysis-targets/${encodeURIComponent(id)}`,
@@ -128,13 +155,32 @@ export const targetsApi = {
       {
         method: 'POST',
         body: JSON.stringify({
-          entityName: data.name,
+          entityName: data.entityName,
           platform: 'google',
           sourceUrl: data.sourceReference,
         }),
       },
     );
-    return toAnalysisTarget(response.target);
+    const saved = await request<{ analysis: ApiSavedAnalysis }>(
+      '/api/analyses',
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: data.name,
+          analysisTargetId: response.target.id,
+        }),
+      },
+    );
+    return {
+      target: toAnalysisTarget(response.target),
+      analysis: {
+        id: saved.analysis.id,
+        name: saved.analysis.name,
+        sourceReference: saved.analysis.sourceUrl,
+        analysisTargetId: saved.analysis.analysisTargetId,
+      },
+    };
   },
   remove: (token: string, id: string) =>
     request<void>(`/api/analysis-targets/${encodeURIComponent(id)}`, token, {

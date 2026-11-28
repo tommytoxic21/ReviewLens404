@@ -5,6 +5,7 @@ import {
   analysisTargets,
   ingestionAttempts,
   reviews,
+  savedAnalyses,
   type AnalysisTarget,
 } from '../db/schema.js';
 import { validateAnalysisTargetInput } from './analysisTargetValidation.js';
@@ -125,6 +126,9 @@ export async function deleteAnalysisTargetForOwner(
     await tx
       .delete(ingestionAttempts)
       .where(eq(ingestionAttempts.analysisTargetId, ownedTarget.id));
+    await tx
+      .delete(savedAnalyses)
+      .where(eq(savedAnalyses.analysisTargetId, ownedTarget.id));
 
     const [deletedTarget] = await tx
       .delete(analysisTargets)

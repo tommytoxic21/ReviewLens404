@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
   act,
   cleanup,
@@ -30,6 +30,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('./targetsApi', () => ({
   targetsApi: {
     list: vi.fn(),
+    listSavedAnalyses: vi.fn(),
     get: vi.fn(),
     create: vi.fn(),
     ingest: vi.fn(),
@@ -51,6 +52,19 @@ function makeTarget(
   };
 }
 
+function makeSavedAnalysis(target: AnalysisTarget, name = target.name) {
+  return {
+    id: `analysis-${target.id}`,
+    name,
+    sourceReference: target.sourceReference,
+    analysisTargetId: target.id,
+  };
+}
+
+beforeEach(() => {
+  vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([]);
+});
+
 afterEach(() => {
   cleanup();
   authState.signedIn = false;
@@ -60,6 +74,34 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  it('shows saved-analysis names in the collection and opens their target', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-saved' });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      {
+        id: 'analysis-saved',
+        name: 'Quarterly customer sentiment',
+        sourceReference: target.sourceReference,
+        analysisTargetId: target.id,
+      },
+    ]);
+    vi.mocked(targetsApi.get).mockResolvedValue(target);
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Open Quarterly customer sentiment dashboard',
+      }),
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'Joe’s Pizza' }),
+    ).toBeInTheDocument();
+    expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-saved');
+  });
+
   it('switches review data and Q&A requests to the selected target', async () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/targets/target-a');
@@ -242,6 +284,9 @@ describe('App', () => {
     vi.mocked(targetsApi.list)
       .mockResolvedValueOnce([makeTarget()])
       .mockRejectedValueOnce(new Error('Unable to refresh saved places.'));
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(makeTarget()),
+    ]);
 
     render(<App />);
 
@@ -474,8 +519,12 @@ describe('App', () => {
 
   it('shows saved places after loading and opens the selected place', async () => {
     authState.signedIn = true;
-    vi.mocked(targetsApi.list).mockResolvedValue([makeTarget()]);
-    vi.mocked(targetsApi.get).mockResolvedValue(makeTarget());
+    const target = makeTarget();
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target),
+    ]);
+    vi.mocked(targetsApi.get).mockResolvedValue(target);
 
     render(<App />);
 
@@ -528,38 +577,120 @@ describe('App', () => {
     );
   });
 
-  it('validates required place fields before saving', async () => {
+  it('validates required place source before saving', async () => {
     authState.signedIn = true;
     vi.mocked(targetsApi.list).mockResolvedValue([]);
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
-    fireEvent.change(screen.getByLabelText('Business or location name'), {
-      target: { value: '   ' },
-    });
     fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
-      target: { value: 'https://maps.google.com/example' },
+      target: { value: '   ' },
     });
     fireEvent.submit(
       screen.getByRole('button', { name: 'Save place' }).closest('form')!,
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Enter a business name and Google Maps reference.',
+      'Enter a Google Maps reference.',
     );
     expect(targetsApi.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a malformed source URL before creating a target', async () => {
+    authState.signedIn = true;
+    vi.mocked(targetsApi.list).mockResolvedValue([]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
+    fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
+      target: { value: 'not a URL' },
+    });
+    fireEvent.submit(
+      screen.getByRole('button', { name: 'Save place' }).closest('form')!,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter a valid Google Maps URL.',
+    );
+    expect(targetsApi.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a whitespace-only analysis name instead of silently defaulting', async () => {
+    authState.signedIn = true;
+    vi.mocked(targetsApi.list).mockResolvedValue([]);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
+    fireEvent.change(screen.getByLabelText('Analysis name'), {
+      target: { value: '   ' },
+    });
+    fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
+      target: { value: 'https://www.google.com/maps/place/Example' },
+    });
+    fireEvent.submit(
+      screen.getByRole('button', { name: 'Save place' }).closest('form')!,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Analysis name cannot be empty.',
+    );
+    expect(targetsApi.create).not.toHaveBeenCalled();
+  });
+
+  it('suggests a display name from the source when the user leaves it blank', async () => {
+    authState.signedIn = true;
+    vi.mocked(targetsApi.list).mockResolvedValue([]);
+    const target = makeTarget({
+      id: 'coffee-target',
+      name: 'Blue Bottle Coffee',
+    });
+    vi.mocked(targetsApi.create).mockResolvedValue({
+      target,
+      analysis: {
+        id: 'coffee-analysis',
+        name: 'Blue Bottle Coffee',
+        sourceReference: 'https://www.google.com/maps/place/Blue+Bottle+Coffee',
+        analysisTargetId: target.id,
+      },
+    });
+    vi.mocked(targetsApi.get).mockResolvedValue(target);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
+    fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
+      target: {
+        value: 'https://www.google.com/maps/place/Blue+Bottle+Coffee',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save place' }));
+
+    await screen.findByRole('heading', { name: 'Blue Bottle Coffee' });
+    expect(targetsApi.create).toHaveBeenCalledWith('test-token', {
+      name: 'Blue Bottle Coffee',
+      entityName: 'Blue Bottle Coffee',
+      platform: 'google_maps',
+      sourceReference: 'https://www.google.com/maps/place/Blue+Bottle+Coffee',
+    });
   });
 
   it('saves a place, opens its dashboard, and reports success', async () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'new-place' });
     vi.mocked(targetsApi.list).mockResolvedValue([]);
-    vi.mocked(targetsApi.create).mockResolvedValue(target);
+    vi.mocked(targetsApi.create).mockResolvedValue({
+      target,
+      analysis: {
+        id: 'saved-analysis-1',
+        name: 'Joe’s Pizza',
+        sourceReference: target.sourceReference,
+        analysisTargetId: target.id,
+      },
+    });
     vi.mocked(targetsApi.get).mockResolvedValue(target);
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
-    fireEvent.change(screen.getByLabelText('Business or location name'), {
+    fireEvent.change(screen.getByLabelText('Analysis name'), {
       target: { value: '  Joe’s Pizza  ' },
     });
     fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
@@ -572,6 +703,7 @@ describe('App', () => {
     ).toBeInTheDocument();
     expect(targetsApi.create).toHaveBeenCalledWith('test-token', {
       name: 'Joe’s Pizza',
+      entityName: 'Google Maps place',
       platform: 'google_maps',
       sourceReference: 'https://maps.google.com/example',
     });
@@ -589,7 +721,7 @@ describe('App', () => {
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
-    fireEvent.change(screen.getByLabelText('Business or location name'), {
+    fireEvent.change(screen.getByLabelText('Analysis name'), {
       target: { value: 'Joe’s Pizza' },
     });
     fireEvent.change(screen.getByLabelText('Google Maps source URL'), {
@@ -728,7 +860,11 @@ describe('App', () => {
 
   it('removes a saved place from the collection after successful deletion', async () => {
     authState.signedIn = true;
-    vi.mocked(targetsApi.list).mockResolvedValue([makeTarget()]);
+    const target = makeTarget();
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target),
+    ]);
     vi.mocked(targetsApi.remove).mockResolvedValue(undefined);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
 
@@ -753,7 +889,11 @@ describe('App', () => {
 
   it('requires confirmation before deleting a saved place', async () => {
     authState.signedIn = true;
-    vi.mocked(targetsApi.list).mockResolvedValue([makeTarget()]);
+    const target = makeTarget();
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target),
+    ]);
     vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     render(<App />);
@@ -795,7 +935,11 @@ describe('App', () => {
 
   it('keeps a saved place if server-side deletion fails', async () => {
     authState.signedIn = true;
-    vi.mocked(targetsApi.list).mockResolvedValue([makeTarget()]);
+    const target = makeTarget();
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target),
+    ]);
     vi.mocked(targetsApi.remove).mockRejectedValue(
       new Error('Database unavailable.'),
     );
@@ -850,7 +994,11 @@ describe('App', () => {
 
   it('uses a readable fallback when deletion rejects with a non-Error', async () => {
     authState.signedIn = true;
-    vi.mocked(targetsApi.list).mockResolvedValue([makeTarget()]);
+    const target = makeTarget();
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target),
+    ]);
     vi.mocked(targetsApi.remove).mockRejectedValue('Database disconnected');
     vi.spyOn(window, 'confirm').mockReturnValue(true);
 

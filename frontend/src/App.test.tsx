@@ -33,6 +33,7 @@ vi.mock('./targetsApi', () => ({
     listSavedAnalyses: vi.fn(),
     get: vi.fn(),
     create: vi.fn(),
+    renameAnalysis: vi.fn(),
     ingest: vi.fn(),
     remove: vi.fn(),
     ask: vi.fn(),
@@ -100,6 +101,70 @@ describe('App', () => {
       await screen.findByRole('heading', { name: 'Joe’s Pizza' }),
     ).toBeInTheDocument();
     expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-saved');
+  });
+
+  it('updates the saved analysis name immediately after a successful rename', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-renamed' });
+    const analysis = makeSavedAnalysis(target, 'Old display name');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
+    vi.mocked(targetsApi.renameAnalysis).mockResolvedValue({
+      ...analysis,
+      name: 'New display name',
+    });
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Rename Old display name' }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Analysis name' }), {
+      target: { value: 'New display name' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Open New display name dashboard',
+      }),
+    ).toBeInTheDocument();
+    expect(targetsApi.renameAnalysis).toHaveBeenCalledWith(
+      'test-token',
+      analysis.id,
+      'New display name',
+    );
+  });
+
+  it('shows a rename failure and keeps the saved analysis unchanged', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-rename-failure' });
+    const analysis = makeSavedAnalysis(target, 'Original name');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
+    vi.mocked(targetsApi.renameAnalysis).mockRejectedValue(
+      new Error('Rename was rejected.'),
+    );
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Rename Original name' }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Analysis name' }), {
+      target: { value: 'Attempted name' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Rename was rejected.',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Open Original name dashboard' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Open Attempted name dashboard' }),
+    ).not.toBeInTheDocument();
   });
 
   it('switches review data and Q&A requests to the selected target', async () => {

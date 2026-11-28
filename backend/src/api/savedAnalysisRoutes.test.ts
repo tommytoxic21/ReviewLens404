@@ -5,6 +5,7 @@ import type { Database } from '../db/client.js';
 const mocks = vi.hoisted(() => ({
   createSavedAnalysis: vi.fn(),
   listSavedAnalysesForOwner: vi.fn(),
+  renameSavedAnalysisForOwner: vi.fn(),
   requireSavedAnalysisForOwner: vi.fn(),
 }));
 
@@ -26,6 +27,7 @@ vi.mock('../analysisTargets/analysisTargetRepository.js', () => ({
 vi.mock('../analyses/savedAnalysisRepository.js', () => ({
   createSavedAnalysis: mocks.createSavedAnalysis,
   listSavedAnalysesForOwner: mocks.listSavedAnalysesForOwner,
+  renameSavedAnalysisForOwner: mocks.renameSavedAnalysisForOwner,
   requireSavedAnalysisForOwner: mocks.requireSavedAnalysisForOwner,
 }));
 
@@ -67,6 +69,12 @@ describe('saved analysis routes', () => {
     vi.clearAllMocks();
     mocks.createSavedAnalysis.mockResolvedValue(savedAnalysis);
     mocks.listSavedAnalysesForOwner.mockResolvedValue([savedAnalysis]);
+    mocks.renameSavedAnalysisForOwner.mockImplementation(
+      async (_db, _context, _id, input) => ({
+        ...savedAnalysis,
+        name: input.name.trim(),
+      }),
+    );
     mocks.requireSavedAnalysisForOwner.mockResolvedValue(savedAnalysis);
 
     app = Fastify();
@@ -137,5 +145,48 @@ describe('saved analysis routes', () => {
       { userId: 'authenticated-owner' },
       savedAnalysis.id,
     );
+  });
+
+  it('renames the analysis using only a name and the authenticated owner', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${savedAnalysis.id}`,
+      payload: { name: 'Updated cafe', ownerId: 'untrusted-owner' },
+    });
+
+    expect(response.statusCode).toBe(400);
+
+    const validResponse = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${savedAnalysis.id}`,
+      payload: { name: 'Updated cafe' },
+    });
+
+    expect(validResponse.statusCode).toBe(200);
+    expect(validResponse.json()).toEqual({
+      analysis: {
+        ...serializedAnalysis,
+        name: 'Updated cafe',
+      },
+    });
+    expect(mocks.renameSavedAnalysisForOwner).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: 'authenticated-owner' },
+      savedAnalysis.id,
+      { name: 'Updated cafe' },
+    );
+  });
+
+  it('rejects missing and non-string rename names', async () => {
+    for (const payload of [{}, { name: 12 }, { sourceUrl: 'https://other' }]) {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/api/analyses/${savedAnalysis.id}`,
+        payload,
+      });
+      expect(response.statusCode).toBe(400);
+    }
+
+    expect(mocks.renameSavedAnalysisForOwner).not.toHaveBeenCalled();
   });
 });

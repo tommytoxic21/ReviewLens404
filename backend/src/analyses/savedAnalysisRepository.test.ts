@@ -13,6 +13,7 @@ import { requireAnalysisTargetForOwner as requireOwnedTarget } from '../analysis
 import {
   createSavedAnalysis,
   listSavedAnalysesForOwner,
+  renameSavedAnalysisForOwner,
   requireSavedAnalysisForOwner,
   SavedAnalysisAccessError,
   SavedAnalysisValidationError,
@@ -52,9 +53,15 @@ function createDatabase(rows: SavedAnalysis[] = [analysis]) {
   const where = vi.fn().mockReturnValue({ orderBy, limit });
   const from = vi.fn().mockReturnValue({ where });
   const select = vi.fn().mockReturnValue({ from });
+  const updateReturning = vi
+    .fn()
+    .mockResolvedValue([{ ...analysis, name: 'Updated cafe name' }]);
+  const updateWhere = vi.fn().mockReturnValue({ returning: updateReturning });
+  const set = vi.fn().mockReturnValue({ where: updateWhere });
+  const update = vi.fn().mockReturnValue({ set });
 
   return {
-    db: { insert, select } as unknown as Database,
+    db: { insert, select, update } as unknown as Database,
     insert,
     values,
     returning,
@@ -63,6 +70,10 @@ function createDatabase(rows: SavedAnalysis[] = [analysis]) {
     where,
     orderBy,
     limit,
+    update,
+    set,
+    updateWhere,
+    updateReturning,
   };
 }
 
@@ -168,5 +179,52 @@ describe('saved analysis repository', () => {
     await expect(
       requireSavedAnalysisForOwner(database.db, owner, analysisId),
     ).rejects.toBeInstanceOf(SavedAnalysisAccessError);
+  });
+
+  it('renames only the display name for the authenticated owner', async () => {
+    const database = createDatabase();
+
+    await expect(
+      renameSavedAnalysisForOwner(database.db, owner, analysisId, {
+        name: '  Updated cafe name  ',
+      }),
+    ).resolves.toMatchObject({
+      name: 'Updated cafe name',
+      sourceUrl: analysis.sourceUrl,
+      analysisTargetId: analysis.analysisTargetId,
+    });
+
+    expect(database.limit).toHaveBeenCalledWith(1);
+    expect(database.set).toHaveBeenCalledWith({ name: 'Updated cafe name' });
+    expect(database.updateWhere).toHaveBeenCalledOnce();
+    expect(database.updateReturning).toHaveBeenCalledOnce();
+  });
+
+  it('rejects unusable names and analyses not owned by the user', async () => {
+    const database = createDatabase();
+
+    await expect(
+      renameSavedAnalysisForOwner(database.db, owner, analysisId, {
+        name: '',
+      }),
+    ).rejects.toBeInstanceOf(SavedAnalysisValidationError);
+    await expect(
+      renameSavedAnalysisForOwner(database.db, owner, analysisId, {
+        name: '   ',
+      }),
+    ).rejects.toBeInstanceOf(SavedAnalysisValidationError);
+    await expect(
+      renameSavedAnalysisForOwner(database.db, owner, analysisId, {
+        name: 'a'.repeat(201),
+      }),
+    ).rejects.toThrow('Analysis name must not exceed 200 characters.');
+
+    database.limit.mockResolvedValueOnce([]);
+    await expect(
+      renameSavedAnalysisForOwner(database.db, owner, analysisId, {
+        name: 'Unauthorized rename',
+      }),
+    ).rejects.toBeInstanceOf(SavedAnalysisAccessError);
+    expect(database.update).not.toHaveBeenCalled();
   });
 });

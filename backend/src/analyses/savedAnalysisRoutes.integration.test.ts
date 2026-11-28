@@ -28,8 +28,9 @@ import {
   createDatabaseConnection,
   type DatabaseConnection,
 } from '../db/client.js';
-import { analysisTargets } from '../db/schema.js';
+import { analysisTargets, reviews } from '../db/schema.js';
 import { registerApiRoutes } from '../api/routes.js';
+import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -44,6 +45,12 @@ if (testDatabaseUrl === process.env.DATABASE_URL) {
 describe('saved analysis API', () => {
   let connection: DatabaseConnection;
   let app: FastifyInstance;
+  const qaModel: ReviewQaModel = {
+    answer: vi.fn(async (_question, context) => ({
+      status: 'answered',
+      answer: `${context.targetName}: ${context.reviews.length} reviews`,
+    })),
+  };
 
   beforeAll(async () => {
     connection = createDatabaseConnection(testDatabaseUrl);
@@ -61,6 +68,7 @@ describe('saved analysis API', () => {
         registerApiRoutes(api, {
           database: connection.db,
           reviewSource: { fetchReviews: vi.fn().mockResolvedValue([]) },
+          qaModel,
         }),
       { prefix: '/api' },
     );
@@ -191,5 +199,130 @@ describe('saved analysis API', () => {
       headers: { 'x-test-user': 'owner_b' },
     });
     expect(otherOwnerGet.statusCode).toBe(404);
+  });
+
+  it('renames only the display name and preserves the source, reviews, and Q&A context', async () => {
+    const targetId = await createTarget('rename_owner');
+    const savedResponse = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { name: 'Original display name', analysisTargetId: targetId },
+    });
+    const analysisId = savedResponse.json<{ analysis: { id: string } }>()
+      .analysis.id;
+    await connection.db.insert(reviews).values({
+      analysisTargetId: targetId,
+      text: 'The service was excellent.',
+      rating: 5,
+      sourceReviewId: 'rename-review-1',
+    });
+
+    const targetBefore = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${targetId}`,
+      headers: { 'x-test-user': 'rename_owner' },
+    });
+    const questionBefore = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${targetId}/questions`,
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { question: 'What did the reviewer say?' },
+    });
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${analysisId}`,
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { name: '  Updated display name  ' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      analysis: {
+        id: analysisId,
+        name: 'Updated display name',
+        sourceUrl: 'https://www.google.com/maps/place/Suggested+Cafe',
+        analysisTargetId: targetId,
+      },
+    });
+
+    const targetAfter = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${targetId}`,
+      headers: { 'x-test-user': 'rename_owner' },
+    });
+    const questionAfter = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${targetId}/questions`,
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { question: 'What did the reviewer say?' },
+    });
+
+    expect(targetAfter.json()).toEqual(targetBefore.json());
+    expect(questionAfter.json()).toEqual(questionBefore.json());
+    expect(qaModel.answer).toHaveBeenCalledTimes(2);
+  });
+
+  it('validates names and prevents unauthorized, unauthenticated, and missing renames', async () => {
+    const targetId = await createTarget('rename_owner');
+    const savedResponse = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { name: 'Unchanged name', analysisTargetId: targetId },
+    });
+    const analysisId = savedResponse.json<{ analysis: { id: string } }>()
+      .analysis.id;
+
+    for (const name of ['', '   ', 'a'.repeat(201)]) {
+      const invalid = await app.inject({
+        method: 'PATCH',
+        url: `/api/analyses/${analysisId}`,
+        headers: { 'x-test-user': 'rename_owner' },
+        payload: { name },
+      });
+      expect(invalid.statusCode).toBe(400);
+    }
+
+    const extraFields = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${analysisId}`,
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { name: 'Changed name', sourceUrl: 'https://example.invalid' },
+    });
+    expect(extraFields.statusCode).toBe(400);
+
+    const otherOwner = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${analysisId}`,
+      headers: { 'x-test-user': 'another_owner' },
+      payload: { name: 'Unauthorized name' },
+    });
+    expect(otherOwner.statusCode).toBe(404);
+
+    const unauthenticated = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${analysisId}`,
+      payload: { name: 'Unauthenticated name' },
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const nonexistent = await app.inject({
+      method: 'PATCH',
+      url: '/api/analyses/98f8879e-e3ce-4996-a30a-54b3bc4c8b3f',
+      headers: { 'x-test-user': 'rename_owner' },
+      payload: { name: 'Missing analysis' },
+    });
+    expect(nonexistent.statusCode).toBe(404);
+
+    const unchanged = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${analysisId}`,
+      headers: { 'x-test-user': 'rename_owner' },
+    });
+    expect(unchanged.json()).toMatchObject({
+      analysis: { name: 'Unchanged name' },
+    });
   });
 });

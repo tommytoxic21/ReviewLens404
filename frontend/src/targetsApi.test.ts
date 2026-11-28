@@ -54,7 +54,7 @@ describe('targetsApi', () => {
         jsonResponse({
           target: {
             id: 'target-1',
-            entityName: 'ReviewLens Coffee',
+            entityName: 'Detected Coffee',
             platform: 'google',
             sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
           },
@@ -76,31 +76,87 @@ describe('targetsApi', () => {
     });
   });
 
-  it('translates the UI form to the fixed Google backend contract', async () => {
+  it('loads named saved analyses independently from their target source', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
-        target: {
-          id: 'target-1',
-          entityName: 'ReviewLens Coffee',
-          platform: 'google',
-          sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
-        },
+        analyses: [
+          {
+            id: 'analysis-1',
+            name: 'Quarterly review',
+            sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+            analysisTargetId: 'target-1',
+          },
+        ],
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    await targetsApi.create('verified-session-token', {
-      name: 'ReviewLens Coffee',
-      platform: 'google_maps',
-      sourceReference: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+    await expect(
+      targetsApi.listSavedAnalyses('verified-session-token'),
+    ).resolves.toEqual([
+      {
+        id: 'analysis-1',
+        name: 'Quarterly review',
+        sourceReference: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+        analysisTargetId: 'target-1',
+      },
+    ]);
+  });
+
+  it('creates a target and saves its analysis with a display name', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          target: {
+            id: 'target-1',
+            entityName: 'Detected Coffee',
+            platform: 'google',
+            sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          analysis: {
+            id: 'analysis-1',
+            name: 'ReviewLens Coffee',
+            sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+            analysisTargetId: 'target-1',
+          },
+        }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      targetsApi.create('verified-session-token', {
+        name: 'ReviewLens Coffee',
+        entityName: 'Detected Coffee',
+        platform: 'google_maps',
+        sourceReference: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+      }),
+    ).resolves.toMatchObject({
+      target: { id: 'target-1', name: 'Detected Coffee' },
+      analysis: { id: 'analysis-1', name: 'ReviewLens Coffee' },
     });
 
     expect(fetchMock).toHaveBeenCalledWith('/api/analysis-targets', {
       method: 'POST',
       body: JSON.stringify({
-        entityName: 'ReviewLens Coffee',
+        entityName: 'Detected Coffee',
         platform: 'google',
         sourceUrl: 'https://www.google.com/maps/place/ReviewLens+Coffee',
+      }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer verified-session-token',
+      },
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/analyses', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'ReviewLens Coffee',
+        analysisTargetId: 'target-1',
       }),
       headers: {
         'Content-Type': 'application/json',
@@ -126,6 +182,7 @@ describe('targetsApi', () => {
     await expect(
       targetsApi.create('verified-session-token', {
         name: 'ReviewLens Coffee',
+        entityName: 'Google Maps place',
         platform: 'google_maps',
         sourceReference: '',
       }),

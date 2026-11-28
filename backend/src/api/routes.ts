@@ -15,9 +15,19 @@ import { listReviewsForOwnedTarget } from '../reviews/reviewRepository.js';
 import type { ReviewSource } from '../reviews/reviewSource.js';
 import { registerReviewQaRoutes } from '../qa/qaRoutes.js';
 import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
+import {
+  createSavedAnalysis,
+  listSavedAnalysesForOwner,
+  requireSavedAnalysisForOwner,
+  type CreateSavedAnalysisInput,
+} from '../analyses/savedAnalysisRepository.js';
 
 interface TargetParameters {
   targetId: string;
+}
+
+interface AnalysisParameters {
+  analysisId: string;
 }
 
 export class RequestValidationError extends Error {
@@ -97,6 +107,24 @@ function reviewResponse(review: {
   };
 }
 
+function savedAnalysisResponse(analysis: {
+  id: string;
+  name: string;
+  ownerId: string;
+  sourceUrl: string;
+  analysisTargetId: string;
+  createdAt: Date;
+}) {
+  return {
+    id: analysis.id,
+    name: analysis.name,
+    ownerId: analysis.ownerId,
+    sourceUrl: analysis.sourceUrl,
+    analysisTargetId: analysis.analysisTargetId,
+    createdAt: analysis.createdAt,
+  };
+}
+
 export async function registerApiRoutes(
   app: FastifyInstance,
   dependencies: ApiDependencies,
@@ -121,9 +149,45 @@ export async function registerApiRoutes(
       authenticationContext(request),
       request.body as CreateAnalysisTargetInput,
     );
-
     return reply.code(201).send({ target: targetResponse(target) });
   });
+
+  app.get('/analyses', async (request) => {
+    const analyses = await listSavedAnalysesForOwner(
+      database,
+      authenticationContext(request),
+    );
+    return { analyses: analyses.map(savedAnalysisResponse) };
+  });
+
+  app.post('/analyses', async (request, reply) => {
+    const body = request.body as Partial<CreateSavedAnalysisInput> | null;
+    const analysisTargetId = body?.analysisTargetId;
+    if (typeof analysisTargetId !== 'string' || !analysisTargetId) {
+      throw new RequestValidationError('Analysis target ID is required.');
+    }
+    const analysis = await createSavedAnalysis(
+      database,
+      authenticationContext(request),
+      {
+        name: body?.name,
+        analysisTargetId,
+      },
+    );
+    return reply.code(201).send({ analysis: savedAnalysisResponse(analysis) });
+  });
+
+  app.get<{ Params: AnalysisParameters }>(
+    '/analyses/:analysisId',
+    async (request) => {
+      const analysis = await requireSavedAnalysisForOwner(
+        database,
+        authenticationContext(request),
+        request.params.analysisId,
+      );
+      return { analysis: savedAnalysisResponse(analysis) };
+    },
+  );
 
   app.get<{ Params: TargetParameters }>(
     '/analysis-targets/:targetId',

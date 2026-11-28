@@ -102,6 +102,34 @@ export const ingestionAttempts = pgTable(
   ],
 );
 
+export const savedAnalyses = pgTable(
+  'saved_analyses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    name: text('name').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    analysisTargetId: uuid('analysis_target_id')
+      .notNull()
+      .references(() => analysisTargets.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', {
+      withTimezone: true,
+      mode: 'date',
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('saved_analyses_owner_id_idx').on(table.ownerId),
+    index('saved_analyses_target_id_idx').on(table.analysisTargetId),
+    check(
+      'saved_analyses_name_valid',
+      sql`length(btrim(${table.name})) > 0 AND length(${table.name}) <= 200`,
+    ),
+  ],
+);
+
 export type AnalysisTarget = typeof analysisTargets.$inferSelect;
 export type Review = typeof reviews.$inferSelect;
 export type IngestionAttempt = typeof ingestionAttempts.$inferSelect;
+export type SavedAnalysis = typeof savedAnalyses.$inferSelect;

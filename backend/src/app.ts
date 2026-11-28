@@ -9,6 +9,10 @@ import { AnalysisTargetAccessError } from './analysisTargets/analysisTargetRepos
 import { AnalysisTargetValidationError } from './analysisTargets/analysisTargetValidation.js';
 import { IngestionError } from './ingestion/ingestionService.js';
 import { ReviewQaError } from './qa/qaService.js';
+import {
+  SavedAnalysisAccessError,
+  SavedAnalysisValidationError,
+} from './analyses/savedAnalysisRepository.js';
 
 export interface BuildAppOptions {
   clerk?: ClerkFastifyOptions;
@@ -34,7 +38,9 @@ export function buildApp(options: BuildAppOptions = {}) {
       error instanceof AnalysisTargetAccessError ||
       error instanceof RequestValidationError ||
       error instanceof IngestionError ||
-      error instanceof ReviewQaError
+      error instanceof ReviewQaError ||
+      error instanceof SavedAnalysisAccessError ||
+      error instanceof SavedAnalysisValidationError
     ) {
       return reply.code(error.statusCode).send({ error: error.message });
     }

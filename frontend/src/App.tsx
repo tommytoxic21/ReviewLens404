@@ -7,7 +7,7 @@ import {
   useAuth,
 } from '@clerk/clerk-react';
 import { targetsApi } from './targetsApi';
-import type { AnalysisTarget } from './targetsApi';
+import type { AnalysisTarget, SavedAnalysis } from './targetsApi';
 import SavedPlaces from './components/SavedPlaces';
 import ReviewsList from './components/ReviewsList';
 import './App.css';
@@ -16,6 +16,7 @@ import ReviewQA from './components/ReviewQA';
 function Workspace() {
   const { getToken } = useAuth();
   const [targets, setTargets] = useState<AnalysisTarget[]>([]);
+  const [analyses, setAnalyses] = useState<SavedAnalysis[]>([]);
   const [active, setActive] = useState<AnalysisTarget | null>(null);
   const [name, setName] = useState('');
   const [sourceReference, setSourceReference] = useState('');
@@ -64,9 +65,14 @@ function Workspace() {
     setLoading(true);
     setError('');
     try {
-      const results = await targetsApi.list(await token());
+      const sessionToken = await token();
+      const [results, savedAnalyses] = await Promise.all([
+        targetsApi.list(sessionToken),
+        targetsApi.listSavedAnalyses(sessionToken),
+      ]);
       if (requestId !== targetRequestId.current) return;
       setTargets(results);
+      setAnalyses(savedAnalyses);
       const id = decodeURIComponent(
         window.location.pathname.match(/^\/targets\/([^/]+)$/)?.[1] ?? '',
       );
@@ -90,11 +96,16 @@ function Workspace() {
 
     async function loadTargets() {
       try {
-        const results = await targetsApi.list(await token());
+        const sessionToken = await token();
+        const [results, savedAnalyses] = await Promise.all([
+          targetsApi.list(sessionToken),
+          targetsApi.listSavedAnalyses(sessionToken),
+        ]);
 
         if (cancelled || requestId !== targetRequestId.current) return;
 
         setTargets(results);
+        setAnalyses(savedAnalyses);
 
         const id = decodeURIComponent(
           window.location.pathname.match(/^\/targets\/([^/]+)$/)?.[1] ?? '',
@@ -154,22 +165,48 @@ function Workspace() {
     event.preventDefault();
     setError('');
     setNotice('');
-    if (!name.trim() || !sourceReference.trim()) {
-      setError('Enter a business name and Google Maps reference.');
+    if (!sourceReference.trim()) {
+      setError('Enter a Google Maps reference.');
       return;
     }
+    if (name.length > 0 && !name.trim()) {
+      setError('Analysis name cannot be empty.');
+      return;
+    }
+    let suggestedName = 'Google Maps Analysis';
+    let entityName = 'Google Maps place';
+    try {
+      const sourceUrl = new URL(sourceReference.trim());
+      const placeSlug = sourceUrl.pathname.match(/\/maps\/place\/([^/]+)/)?.[1];
+      if (placeSlug) {
+        const detectedName = decodeURIComponent(placeSlug)
+          .replace(/\+/g, ' ')
+          .replace(/[-_]+/g, ' ')
+          .trim();
+        if (detectedName) {
+          suggestedName = detectedName;
+          entityName = detectedName;
+        }
+      }
+    } catch {
+      setError('Enter a valid Google Maps URL.');
+      return;
+    }
+    const analysisName = name.trim() || suggestedName;
     setSaving(true);
     try {
       const created = await targetsApi.create(await token(), {
-        name: name.trim(),
+        name: analysisName,
+        entityName,
         platform: 'google_maps',
         sourceReference: sourceReference.trim(),
       });
-      setTargets((current) => [created, ...current]);
+      setTargets((current) => [created.target, ...current]);
+      setAnalyses((current) => [created.analysis, ...current]);
       setName('');
       setSourceReference('');
       setShowForm(false);
-      navigate(created.id);
+      navigate(created.target.id);
       setNotice('Place saved successfully.');
     } catch (err) {
       setError(
@@ -194,6 +231,9 @@ function Workspace() {
     try {
       await targetsApi.remove(await token(), target.id);
       setTargets((current) => current.filter((item) => item.id !== target.id));
+      setAnalyses((current) =>
+        current.filter((item) => item.analysisTargetId !== target.id),
+      );
 
       if (
         window.location.pathname === `/targets/${encodeURIComponent(target.id)}`
@@ -396,14 +436,13 @@ function Workspace() {
         <section className="panel">
           <h2>Add a place</h2>
           <form onSubmit={(event) => void create(event)}>
-            <label htmlFor="target-name">Business or location name</label>
+            <label htmlFor="target-name">Analysis name</label>
             <input
               id="target-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              required
               maxLength={200}
-              placeholder="Example: Local Coffee Shop"
+              placeholder="Example: Downtown customer feedback"
             />
             <label htmlFor="target-platform">Review platform</label>
             <input id="target-platform" value="Google Maps" readOnly />
@@ -545,10 +584,15 @@ function Workspace() {
       )}
       {!loading && !showForm && !active && (
         <SavedPlaces
-          targets={targets}
+          analyses={analyses}
           onOpen={(id) => navigate(id)}
           onAdd={() => setShowForm(true)}
-          onDelete={(target) => void deletePlace(target)}
+          onDelete={(analysis) => {
+            const target = targets.find(
+              (item) => item.id === analysis.analysisTargetId,
+            );
+            if (target) void deletePlace(target);
+          }}
           deletingId={deletingId}
         />
       )}

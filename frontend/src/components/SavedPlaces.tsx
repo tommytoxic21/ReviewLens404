@@ -145,7 +145,7 @@ export default function SavedPlaces({
                     type="button"
                     className="saved-place-card__open"
                     aria-label={`Open ${analysis.name} dashboard`}
-                    onClick={() => onOpen(analysis.analysisTargetId)}
+                    onClick={() => onOpen(analysis.id)}
                     disabled={deletingId !== null}
                   >
                     <span className="saved-place-card__heading">

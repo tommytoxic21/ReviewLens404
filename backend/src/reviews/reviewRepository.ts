@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { avg, count, desc, eq } from 'drizzle-orm';
 import type { AuthenticationContext } from '../authentication.js';
 import { requireAnalysisTargetForOwner } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
@@ -17,6 +17,44 @@ export async function listReviewsForOwnedTarget(
     .from(reviews)
     .where(eq(reviews.analysisTargetId, targetId))
     .orderBy(reviews.createdAt);
+}
+
+export async function getReviewPreviewForOwnedTarget(
+  db: Database,
+  authenticationContext: AuthenticationContext,
+  targetId: string,
+  previewSize = 8,
+): Promise<{
+  reviews: Review[];
+  reviewCount: number;
+  averageRating: number | null;
+}> {
+  await requireAnalysisTargetForOwner(db, authenticationContext, targetId);
+
+  const [preview, [summary]] = await Promise.all([
+    db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, targetId))
+      .orderBy(desc(reviews.createdAt))
+      .limit(previewSize),
+    db
+      .select({
+        reviewCount: count(),
+        averageRating: avg(reviews.rating),
+      })
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, targetId)),
+  ]);
+
+  return {
+    reviews: preview,
+    reviewCount: summary?.reviewCount ?? 0,
+    averageRating:
+      summary?.averageRating === null || summary?.averageRating === undefined
+        ? null
+        : Number(summary.averageRating),
+  };
 }
 
 export async function persistReviewsForOwnedTarget(

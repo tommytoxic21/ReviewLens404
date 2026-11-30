@@ -32,6 +32,7 @@ vi.mock('./targetsApi', () => ({
     list: vi.fn(),
     listSavedAnalyses: vi.fn(),
     get: vi.fn(),
+    getAnalysis: vi.fn(),
     create: vi.fn(),
     renameAnalysis: vi.fn(),
     saveAsAnalysis: vi.fn(),
@@ -88,7 +89,11 @@ describe('App', () => {
         analysisTargetId: target.id,
       },
     ]);
-    vi.mocked(targetsApi.get).mockResolvedValue(target);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue({
+      ...target,
+      analysisId: 'analysis-saved',
+      analysisName: 'Quarterly customer sentiment',
+    });
 
     render(<App />);
 
@@ -99,9 +104,309 @@ describe('App', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: 'Joe’s Pizza' }),
+      await screen.findByRole('heading', {
+        name: 'Quarterly customer sentiment',
+      }),
     ).toBeInTheDocument();
-    expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-saved');
+    expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+      'test-token',
+      'analysis-saved',
+    );
+    expect(window.location.pathname).toBe('/analyses/analysis-saved');
+  });
+
+  it('restores a saved analysis directly from its URL with its persisted preview and summary', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-reload');
+    const target = makeTarget({
+      id: 'target-reload',
+      name: 'Detected Entity',
+      reviews: [
+        {
+          id: 'persisted-review',
+          reviewText: 'Stored review, not a fresh provider result.',
+          rating: 4,
+          reviewerName: 'Reviewer',
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+      reviewCount: 17,
+      averageRating: 4.2,
+      ingestionStatus: 'succeeded',
+      rejectedCount: 2,
+      analysisId: 'analysis-reload',
+      analysisName: 'Saved display name',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target, 'Saved display name'),
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+
+    render(<App />);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Saved display name' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Stored review, not a fresh provider result.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('17')).toBeInTheDocument();
+    expect(screen.getByText('4.2')).toBeInTheDocument();
+    expect(screen.getByText('17 reviews')).toBeInTheDocument();
+    expect(
+      screen.getByText('Showing a preview of 1 recent reviews.'),
+    ).toBeInTheDocument();
+    expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+      'test-token',
+      'analysis-reload',
+    );
+    expect(targetsApi.get).not.toHaveBeenCalled();
+    expect(targetsApi.ingest).not.toHaveBeenCalled();
+  });
+
+  it('opens the selected analysis after browser navigation refreshes the sidebar', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({
+      id: 'target-history',
+      name: 'History entity',
+      analysisId: 'analysis-history',
+      analysisName: 'History selected analysis',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      {
+        ...makeSavedAnalysis(target, 'History selected analysis'),
+        id: 'analysis-history',
+      },
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+
+    render(<App />);
+    expect(
+      await screen.findByRole('button', {
+        name: 'Open History selected analysis dashboard',
+      }),
+    ).toBeInTheDocument();
+
+    act(() => {
+      window.history.pushState({}, '', '/analyses/analysis-history');
+      window.dispatchEvent(new Event('popstate'));
+    });
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'History selected analysis',
+      }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/analyses/analysis-history');
+
+    act(() => {
+      window.history.pushState({}, '', '/');
+      window.dispatchEvent(new Event('popstate'));
+    });
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Open History selected analysis dashboard',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the previous workspace usable when opening another analysis fails', async () => {
+    authState.signedIn = true;
+    const first = makeTarget({
+      id: 'target-first',
+      name: 'First entity',
+      analysisId: 'analysis-first',
+      analysisName: 'First saved name',
+      reviews: [
+        {
+          id: 'first-review',
+          reviewText: 'First analysis persisted review.',
+          rating: 5,
+          reviewerName: null,
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+    });
+    const firstAnalysis = makeSavedAnalysis(first, 'First saved name');
+    firstAnalysis.id = 'analysis-first';
+    const second = makeTarget({
+      id: 'target-second',
+      name: 'Second entity',
+      analysisId: 'analysis-second',
+      analysisName: 'Second saved name',
+    });
+    const secondAnalysis = makeSavedAnalysis(second, 'Second saved name');
+    secondAnalysis.id = 'analysis-second';
+    vi.mocked(targetsApi.list).mockResolvedValue([first, second]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      firstAnalysis,
+      secondAnalysis,
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockImplementation(async (_token, id) => {
+      if (id === first.analysisId) return first;
+      throw new Error('Analysis was not found.');
+    });
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Open First saved name dashboard',
+      }),
+    );
+    expect(
+      await screen.findByText('First analysis persisted review.'),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active place' }), {
+      target: { value: 'target-second' },
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Analysis was not found.',
+    );
+    expect(
+      screen.getByRole('heading', { name: 'First saved name' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('First analysis persisted review.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Second analysis persisted review.'),
+    ).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/analyses/analysis-first');
+  });
+
+  it('restores the active analysis URL when saved-place refresh fails after browser navigation', async () => {
+    authState.signedIn = true;
+    const active = makeTarget({
+      id: 'target-refresh-active',
+      name: 'Refresh entity',
+      analysisId: 'analysis-refresh-active',
+      analysisName: 'Refresh active analysis',
+      reviews: [
+        {
+          id: 'refresh-review',
+          reviewText: 'Existing workspace remains visible.',
+          rating: 5,
+          reviewerName: null,
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+    });
+    window.history.replaceState({}, '', '/analyses/analysis-refresh-active');
+    vi.mocked(targetsApi.list)
+      .mockResolvedValueOnce([active])
+      .mockRejectedValueOnce(new Error('Saved analyses could not refresh.'));
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(active, 'Refresh active analysis'),
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(active);
+
+    render(<App />);
+    expect(
+      await screen.findByText('Existing workspace remains visible.'),
+    ).toBeInTheDocument();
+
+    act(() => {
+      window.history.pushState({}, '', '/analyses/unavailable-analysis');
+      window.dispatchEvent(new Event('popstate'));
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Saved analyses could not refresh.',
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Refresh active analysis' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Existing workspace remains visible.'),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/analyses/analysis-refresh-active');
+  });
+
+  it('ignores a slow saved-analysis response after a newer analysis is selected', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-slow');
+    const slow = makeTarget({
+      id: 'target-slow',
+      name: 'Slow entity',
+      analysisId: 'analysis-slow',
+      analysisName: 'Slow saved analysis',
+      reviews: [
+        {
+          id: 'slow-review',
+          reviewText: 'Stale analysis review.',
+          rating: 1,
+          reviewerName: null,
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+    });
+    const current = makeTarget({
+      id: 'target-current',
+      name: 'Current entity',
+      analysisId: 'analysis-current',
+      analysisName: 'Current saved analysis',
+      reviews: [
+        {
+          id: 'current-review',
+          reviewText: 'Current analysis review.',
+          rating: 5,
+          reviewerName: null,
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+    });
+    let resolveSlow: (target: AnalysisTarget) => void = () => {};
+    const delayed = new Promise<AnalysisTarget>((resolve) => {
+      resolveSlow = resolve;
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([slow, current]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      { ...makeSavedAnalysis(slow), id: 'analysis-slow' },
+      { ...makeSavedAnalysis(current), id: 'analysis-current' },
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockImplementation(async (_token, id) => {
+      if (id === 'analysis-slow') return delayed;
+      return current;
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+        'test-token',
+        'analysis-slow',
+      );
+    });
+
+    act(() => {
+      window.history.pushState({}, '', '/analyses/analysis-current');
+      window.dispatchEvent(new Event('popstate'));
+    });
+
+    expect(
+      await screen.findByText('Current analysis review.'),
+    ).toBeInTheDocument();
+    await act(async () => {
+      resolveSlow(slow);
+    });
+
+    expect(
+      screen.getByRole('heading', { name: 'Current saved analysis' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Stale analysis review.'),
+    ).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/analyses/analysis-current');
   });
 
   it('updates the saved analysis name immediately after a successful rename', async () => {
@@ -146,7 +451,7 @@ describe('App', () => {
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
     vi.mocked(targetsApi.saveAsAnalysis).mockResolvedValue(copy);
-    vi.mocked(targetsApi.get).mockResolvedValue(copyTarget);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(copyTarget);
 
     render(<App />);
 
@@ -168,7 +473,10 @@ describe('App', () => {
     );
     fireEvent.click(openCopy);
     await waitFor(() => {
-      expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-copy');
+      expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+        'test-token',
+        copy.id,
+      );
     });
   });
 
@@ -698,7 +1006,11 @@ describe('App', () => {
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),
     ]);
-    vi.mocked(targetsApi.get).mockResolvedValue(target);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue({
+      ...target,
+      analysisId: 'analysis-target-1',
+      analysisName: 'Joe’s Pizza',
+    });
 
     render(<App />);
 
@@ -711,7 +1023,10 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', { name: 'Joe’s Pizza' }),
     ).toBeInTheDocument();
-    expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-1');
+    expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+      'test-token',
+      'analysis-target-1',
+    );
   });
 
   it('shows a useful empty state when there are no saved places', async () => {
@@ -827,7 +1142,11 @@ describe('App', () => {
         analysisTargetId: target.id,
       },
     });
-    vi.mocked(targetsApi.get).mockResolvedValue(target);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue({
+      ...target,
+      analysisId: 'coffee-analysis',
+      analysisName: 'Blue Bottle Coffee',
+    });
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));
@@ -860,7 +1179,11 @@ describe('App', () => {
         analysisTargetId: target.id,
       },
     });
-    vi.mocked(targetsApi.get).mockResolvedValue(target);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue({
+      ...target,
+      analysisId: 'saved-analysis-1',
+      analysisName: 'Joe’s Pizza',
+    });
 
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add place' }));

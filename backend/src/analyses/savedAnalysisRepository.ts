@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { AuthenticationContext } from '../authentication.js';
 import { requireAnalysisTargetForOwner } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
@@ -105,7 +105,7 @@ export async function listSavedAnalysesForOwner(
     .select()
     .from(savedAnalyses)
     .where(eq(savedAnalyses.ownerId, authenticationContext.userId))
-    .orderBy(savedAnalyses.createdAt);
+    .orderBy(desc(savedAnalyses.createdAt));
 }
 
 export async function requireSavedAnalysisForOwner(

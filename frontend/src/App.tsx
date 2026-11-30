@@ -28,6 +28,18 @@ function Workspace() {
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(false);
   const targetRequestId = useRef(0);
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  const activePath = useCallback(() => {
+    const current = activeRef.current;
+    if (!current) return '/';
+    return current.analysisId
+      ? `/analyses/${encodeURIComponent(current.analysisId)}`
+      : `/targets/${encodeURIComponent(current.id)}`;
+  }, []);
 
   const token = useCallback(async () => {
     const value = await getToken();
@@ -37,9 +49,8 @@ function Workspace() {
   }, [getToken]);
 
   const openTarget = useCallback(
-    async (id: string) => {
+    async (id: string, fallbackPath?: string) => {
       const requestId = ++targetRequestId.current;
-      setActive(null);
       setError('');
       setLoading(true);
       try {
@@ -47,7 +58,7 @@ function Workspace() {
         if (requestId === targetRequestId.current) setActive(result);
       } catch (err) {
         if (requestId === targetRequestId.current) {
-          setActive(null);
+          if (fallbackPath) window.history.replaceState({}, '', fallbackPath);
           setError(
             err instanceof Error ? err.message : 'Unable to open this place.',
           );
@@ -59,9 +70,32 @@ function Workspace() {
     [token],
   );
 
+  const openAnalysis = useCallback(
+    async (id: string, fallbackPath?: string) => {
+      const requestId = ++targetRequestId.current;
+      setError('');
+      setLoading(true);
+      try {
+        const result = await targetsApi.getAnalysis(await token(), id);
+        if (requestId === targetRequestId.current) setActive(result);
+      } catch (err) {
+        if (requestId === targetRequestId.current) {
+          if (fallbackPath) window.history.replaceState({}, '', fallbackPath);
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to open this analysis.',
+          );
+        }
+      } finally {
+        if (requestId === targetRequestId.current) setLoading(false);
+      }
+    },
+    [token],
+  );
+
   const refresh = useCallback(async () => {
     const requestId = ++targetRequestId.current;
-    setActive(null);
     setLoading(true);
     setError('');
     try {
@@ -73,13 +107,23 @@ function Workspace() {
       if (requestId !== targetRequestId.current) return;
       setTargets(results);
       setAnalyses(savedAnalyses);
-      const id = decodeURIComponent(
+      const analysisId = decodeURIComponent(
+        window.location.pathname.match(/^\/analyses\/([^/]+)$/)?.[1] ?? '',
+      );
+      const targetId = decodeURIComponent(
         window.location.pathname.match(/^\/targets\/([^/]+)$/)?.[1] ?? '',
       );
-      if (id) await openTarget(id);
-      else setActive(null);
+      if (analysisId) await openAnalysis(analysisId, activePath());
+      else if (targetId) await openTarget(targetId, activePath());
+      else {
+        setActive(null);
+        setLoading(false);
+      }
     } catch (err) {
       if (requestId === targetRequestId.current) {
+        if (activeRef.current) {
+          window.history.replaceState({}, '', activePath());
+        }
         setError(
           err instanceof Error ? err.message : 'Unable to load your places.',
         );
@@ -87,7 +131,7 @@ function Workspace() {
     } finally {
       if (requestId === targetRequestId.current) setLoading(false);
     }
-  }, [token, openTarget]);
+  }, [token, openTarget, openAnalysis, activePath]);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,12 +151,17 @@ function Workspace() {
         setTargets(results);
         setAnalyses(savedAnalyses);
 
-        const id = decodeURIComponent(
+        const analysisId = decodeURIComponent(
+          window.location.pathname.match(/^\/analyses\/([^/]+)$/)?.[1] ?? '',
+        );
+        const targetId = decodeURIComponent(
           window.location.pathname.match(/^\/targets\/([^/]+)$/)?.[1] ?? '',
         );
 
-        if (id) {
-          await openTarget(id);
+        if (analysisId) {
+          await openAnalysis(analysisId);
+        } else if (targetId) {
+          await openTarget(targetId);
         } else {
           setActive(null);
         }
@@ -135,7 +184,7 @@ function Workspace() {
       cancelled = true;
       ++requestTracker.current;
     };
-  }, [token, openTarget]);
+  }, [token, openTarget, openAnalysis]);
   useEffect(() => {
     const onPopState = () => {
       void refresh();
@@ -159,6 +208,18 @@ function Workspace() {
       setError('');
       setLoading(false);
     }
+  };
+
+  const navigateToAnalysis = (analysisId: string) => {
+    const previousPath = activePath();
+    window.history.pushState(
+      {},
+      '',
+      `/analyses/${encodeURIComponent(analysisId)}`,
+    );
+    setNotice('');
+    setShowForm(false);
+    void openAnalysis(analysisId, previousPath);
   };
 
   const create = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -206,7 +267,7 @@ function Workspace() {
       setName('');
       setSourceReference('');
       setShowForm(false);
-      navigate(created.target.id);
+      navigateToAnalysis(created.analysis.id);
       setNotice('Place saved successfully.');
     } catch (err) {
       setError(
@@ -236,7 +297,11 @@ function Workspace() {
       );
 
       if (
-        window.location.pathname === `/targets/${encodeURIComponent(target.id)}`
+        window.location.pathname ===
+          `/targets/${encodeURIComponent(target.id)}` ||
+        (target.analysisId &&
+          window.location.pathname ===
+            `/analyses/${encodeURIComponent(target.analysisId)}`)
       ) {
         ++targetRequestId.current;
         window.history.replaceState({}, '', '/');
@@ -319,10 +384,15 @@ function Workspace() {
   const ingest = async () => {
     if (!active) return;
     const targetId = active.id;
+    const analysisId = active.analysisId;
     const requestId = targetRequestId.current;
     const isCurrentTarget = () =>
       requestId === targetRequestId.current &&
-      window.location.pathname === `/targets/${encodeURIComponent(targetId)}`;
+      (window.location.pathname ===
+        `/targets/${encodeURIComponent(targetId)}` ||
+        (analysisId !== undefined &&
+          window.location.pathname ===
+            `/analyses/${encodeURIComponent(analysisId)}`));
     setProcessing(true);
     setError('');
     setNotice('');
@@ -334,7 +404,8 @@ function Workspace() {
             ? 'No additional reviews were available to import.'
             : 'Review ingestion completed successfully.',
         );
-        await openTarget(targetId);
+        if (analysisId) await openAnalysis(analysisId);
+        else await openTarget(targetId);
       }
     } catch (err) {
       if (!isCurrentTarget()) return;
@@ -342,7 +413,9 @@ function Workspace() {
         err instanceof Error ? err.message : 'Could not start ingestion.';
       setError(ingestionError);
       try {
-        const refreshed = await targetsApi.get(await token(), targetId);
+        const refreshed = analysisId
+          ? await targetsApi.getAnalysis(await token(), analysisId)
+          : await targetsApi.get(await token(), targetId);
         if (isCurrentTarget()) {
           setActive((current) =>
             current?.id === targetId ? refreshed : current,
@@ -362,15 +435,19 @@ function Workspace() {
   };
 
   const reviewCount = active?.reviews?.length ?? 0;
+  const totalReviewCount = active?.reviewCount ?? reviewCount;
   const rejectedCount = active?.rejectedCount ?? 0;
-  const averageRating = reviewCount
-    ? (
-        (active?.reviews ?? []).reduce(
-          (sum, review) => sum + review.rating,
-          0,
-        ) / reviewCount
-      ).toFixed(1)
-    : null;
+  const averageRating =
+    active?.averageRating != null
+      ? active.averageRating.toFixed(1)
+      : reviewCount
+        ? (
+            (active?.reviews ?? []).reduce(
+              (sum, review) => sum + review.rating,
+              0,
+            ) / reviewCount
+          ).toFixed(1)
+        : null;
   const importStatus = processing
     ? 'processing'
     : (active?.ingestionStatus ?? 'not-started');
@@ -391,7 +468,7 @@ function Workspace() {
             My Places
           </button>
           <span aria-hidden="true">/</span>
-          <span aria-current="page">{active.name}</span>
+          <span aria-current="page">{active.analysisName ?? active.name}</span>
         </nav>
       )}
       <div className="page-heading">
@@ -401,7 +478,7 @@ function Workspace() {
           </p>
           <h1>
             {active && !showForm
-              ? active.name
+              ? (active.analysisName ?? active.name)
               : showForm
                 ? 'Add a Place'
                 : 'My Places'}
@@ -429,7 +506,14 @@ function Workspace() {
                   Active place
                   <select
                     value={active.id}
-                    onChange={(event) => navigate(event.target.value)}
+                    onChange={(event) => {
+                      const selected = analyses.find(
+                        (analysis) =>
+                          analysis.analysisTargetId === event.target.value,
+                      );
+                      if (selected) navigateToAnalysis(selected.id);
+                      else navigate(event.target.value);
+                    }}
                     disabled={loading || processing || deletingId !== null}
                   >
                     {targets.map((target) => (
@@ -539,7 +623,7 @@ function Workspace() {
           </form>
         </section>
       )}
-      {!loading && !showForm && active && (
+      {!showForm && active && (
         <div className="review-dashboard">
           <section className="dashboard-overview" aria-label="Review overview">
             <div className="dashboard-source-row">
@@ -582,7 +666,7 @@ function Workspace() {
                 <div>
                   <p className="dashboard-metric-label">Imported reviews</p>
                   <p className="dashboard-metric-value">
-                    {reviewCount.toLocaleString()}
+                    {totalReviewCount.toLocaleString()}
                   </p>
                 </div>
               </div>
@@ -640,13 +724,14 @@ function Workspace() {
             key={`reviews-${active.id}`}
             placeName={active.name}
             reviews={active.reviews ?? []}
+            totalReviewCount={active.reviewCount}
           />
         </div>
       )}
       {!loading && !showForm && !active && (
         <SavedPlaces
           analyses={analyses}
-          onOpen={(id) => navigate(id)}
+          onOpen={navigateToAnalysis}
           onAdd={() => setShowForm(true)}
           onDelete={(analysis) => {
             const target = targets.find(

@@ -5,6 +5,7 @@ import './ReviewsList.css';
 interface ReviewsListProps {
   placeName: string;
   reviews: Review[];
+  totalReviewCount?: number;
 }
 
 type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest';
@@ -29,7 +30,11 @@ function formatDate(date: string | null): string | null {
   });
 }
 
-export default function ReviewsList({ placeName, reviews }: ReviewsListProps) {
+export default function ReviewsList({
+  placeName,
+  reviews,
+  totalReviewCount = reviews.length,
+}: ReviewsListProps) {
   const [rating, setRating] = useState('all');
   const [sort, setSort] = useState<SortOrder>('newest');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -74,9 +79,14 @@ export default function ReviewsList({ placeName, reviews }: ReviewsListProps) {
           </p>
         </div>
         <span className="review-list__count">
-          {reviews.length} {reviews.length === 1 ? 'review' : 'reviews'}
+          {totalReviewCount} {totalReviewCount === 1 ? 'review' : 'reviews'}
         </span>
       </header>
+      {totalReviewCount > reviews.length && (
+        <p className="muted">
+          Showing a preview of {reviews.length} recent reviews.
+        </p>
+      )}
 
       {reviews.length === 0 ? (
         <div className="review-list__empty">

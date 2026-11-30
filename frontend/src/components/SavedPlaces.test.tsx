@@ -74,7 +74,7 @@ describe('SavedPlaces', () => {
     expect(screen.getByText("Joe's Pizza")).toBeInTheDocument();
   });
 
-  it('opens the exact selected place', () => {
+  it('opens the exact selected saved analysis', () => {
     const onOpen = vi.fn();
     render(
       <SavedPlaces
@@ -90,7 +90,7 @@ describe('SavedPlaces', () => {
       screen.getByRole('button', { name: "Open Joe's Pizza dashboard" }),
     );
     expect(onOpen).toHaveBeenCalledOnce();
-    expect(onOpen).toHaveBeenCalledWith('target-joe');
+    expect(onOpen).toHaveBeenCalledWith('joe');
   });
 
   it('switches between card and list layouts', () => {

@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   renameSavedAnalysisForOwner: vi.fn(),
   requireSavedAnalysisForOwner: vi.fn(),
   saveAsSavedAnalysisForOwner: vi.fn(),
+  getReviewPreviewForOwnedTarget: vi.fn(),
+  getLatestIngestionAttemptForOwnedTarget: vi.fn(),
+  requireAnalysisTargetForOwner: vi.fn(),
 }));
 
 vi.mock('../authentication.js', () => ({
@@ -22,7 +25,7 @@ vi.mock('../analysisTargets/analysisTargetRepository.js', () => ({
   createAnalysisTarget: vi.fn(),
   deleteAnalysisTargetForOwner: vi.fn(),
   listAnalysisTargetsForOwner: vi.fn(),
-  requireAnalysisTargetForOwner: vi.fn(),
+  requireAnalysisTargetForOwner: mocks.requireAnalysisTargetForOwner,
 }));
 
 vi.mock('../analyses/savedAnalysisRepository.js', () => ({
@@ -34,7 +37,8 @@ vi.mock('../analyses/savedAnalysisRepository.js', () => ({
 }));
 
 vi.mock('../ingestion/ingestionRepository.js', () => ({
-  getLatestIngestionAttemptForOwnedTarget: vi.fn(),
+  getLatestIngestionAttemptForOwnedTarget:
+    mocks.getLatestIngestionAttemptForOwnedTarget,
 }));
 
 vi.mock('../ingestion/ingestionService.js', () => ({
@@ -43,6 +47,7 @@ vi.mock('../ingestion/ingestionService.js', () => ({
 
 vi.mock('../reviews/reviewRepository.js', () => ({
   listReviewsForOwnedTarget: vi.fn(),
+  getReviewPreviewForOwnedTarget: mocks.getReviewPreviewForOwnedTarget,
 }));
 
 vi.mock('../qa/qaRoutes.js', () => ({
@@ -78,6 +83,19 @@ describe('saved analysis routes', () => {
       }),
     );
     mocks.requireSavedAnalysisForOwner.mockResolvedValue(savedAnalysis);
+    mocks.requireAnalysisTargetForOwner.mockResolvedValue({
+      id: savedAnalysis.analysisTargetId,
+      entityName: 'Detected Cafe',
+      platform: 'google',
+      sourceUrl: savedAnalysis.sourceUrl,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    mocks.getLatestIngestionAttemptForOwnedTarget.mockResolvedValue(null);
+    mocks.getReviewPreviewForOwnedTarget.mockResolvedValue({
+      reviews: [],
+      reviewCount: 0,
+      averageRating: null,
+    });
     mocks.saveAsSavedAnalysisForOwner.mockResolvedValue({
       ...savedAnalysis,
       id: 'copy-analysis-id',
@@ -206,6 +224,78 @@ describe('saved analysis routes', () => {
     }
 
     expect(mocks.renameSavedAnalysisForOwner).not.toHaveBeenCalled();
+  });
+
+  it('loads the analysis workspace using authenticated ownership and persisted preview data', async () => {
+    mocks.getReviewPreviewForOwnedTarget.mockResolvedValue({
+      reviews: [
+        {
+          id: 'review-1',
+          analysisTargetId: savedAnalysis.analysisTargetId,
+          sourceReviewId: 'source-1',
+          text: 'Persisted review.',
+          rating: 5,
+          reviewerName: 'Reviewer',
+          reviewDate: null,
+          reviewUrl: null,
+          sourceMetadata: null,
+          createdAt: new Date('2026-01-03T00:00:00.000Z'),
+        },
+      ],
+      reviewCount: 20,
+      averageRating: 4.5,
+    });
+    mocks.getLatestIngestionAttemptForOwnedTarget.mockResolvedValue({
+      status: 'succeeded',
+      receivedCount: 22,
+      savedCount: 20,
+      rejectedCount: 2,
+      errorMessage: null,
+    });
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${savedAnalysis.id}/workspace`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      analysis: serializedAnalysis,
+      target: {
+        id: savedAnalysis.analysisTargetId,
+        entityName: 'Detected Cafe',
+      },
+      reviews: [
+        {
+          id: 'review-1',
+          reviewText: 'Persisted review.',
+          sourceReviewId: 'source-1',
+        },
+      ],
+      reviewCount: 20,
+      averageRating: 4.5,
+      latestIngestion: {
+        status: 'succeeded',
+        receivedCount: 22,
+        savedCount: 20,
+        rejectedCount: 2,
+      },
+    });
+    expect(mocks.requireSavedAnalysisForOwner).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: 'authenticated-owner' },
+      savedAnalysis.id,
+    );
+    expect(mocks.requireAnalysisTargetForOwner).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: 'authenticated-owner' },
+      savedAnalysis.analysisTargetId,
+    );
+    expect(mocks.getReviewPreviewForOwnedTarget).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: 'authenticated-owner' },
+      savedAnalysis.analysisTargetId,
+    );
   });
 
   it('creates a Save As copy using the authenticated owner and only the new name', async () => {

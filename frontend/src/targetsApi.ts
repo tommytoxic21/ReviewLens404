@@ -1,11 +1,15 @@
 export interface AnalysisTarget {
   id: string;
   name: string;
+  analysisId?: string;
+  analysisName?: string;
   platform: string;
   sourceReference: string;
   ingestionStatus?: string | null;
   ingestionError?: string | null;
   rejectedCount?: number;
+  reviewCount?: number;
+  averageRating?: number | null;
   reviews?: Review[];
 }
 
@@ -51,6 +55,12 @@ interface ApiTargetWorkspace {
   target: ApiAnalysisTarget;
   latestIngestion: ApiIngestionAttempt | null;
   reviews?: Review[];
+}
+
+interface ApiAnalysisWorkspace extends ApiTargetWorkspace {
+  analysis: ApiSavedAnalysis;
+  reviewCount: number;
+  averageRating: number | null;
 }
 
 export interface NewAnalysisTarget {
@@ -185,6 +195,20 @@ export const targetsApi = {
     );
     return {
       ...toAnalysisTarget(response.target, response.latestIngestion),
+      reviews: response.reviews ?? [],
+    };
+  },
+  getAnalysis: async (token: string, id: string): Promise<AnalysisTarget> => {
+    const response = await request<ApiAnalysisWorkspace>(
+      `/api/analyses/${encodeURIComponent(id)}/workspace`,
+      token,
+    );
+    return {
+      ...toAnalysisTarget(response.target, response.latestIngestion),
+      analysisId: response.analysis.id,
+      analysisName: response.analysis.name,
+      reviewCount: response.reviewCount,
+      averageRating: response.averageRating,
       reviews: response.reviews ?? [],
     };
   },

@@ -11,7 +11,10 @@ import {
 import type { Database } from '../db/client.js';
 import { getLatestIngestionAttemptForOwnedTarget } from '../ingestion/ingestionRepository.js';
 import { ingestReviewsForOwnedTarget } from '../ingestion/ingestionService.js';
-import { listReviewsForOwnedTarget } from '../reviews/reviewRepository.js';
+import {
+  getReviewPreviewForOwnedTarget,
+  listReviewsForOwnedTarget,
+} from '../reviews/reviewRepository.js';
 import type { ReviewSource } from '../reviews/reviewSource.js';
 import { registerReviewQaRoutes } from '../qa/qaRoutes.js';
 import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
@@ -224,6 +227,45 @@ export async function registerApiRoutes(
         request.params.analysisId,
       );
       return { analysis: savedAnalysisResponse(analysis) };
+    },
+  );
+
+  app.get<{ Params: AnalysisParameters }>(
+    '/analyses/:analysisId/workspace',
+    async (request) => {
+      const context = authenticationContext(request);
+      const analysis = await requireSavedAnalysisForOwner(
+        database,
+        context,
+        request.params.analysisId,
+      );
+      const target = await requireAnalysisTargetForOwner(
+        database,
+        context,
+        analysis.analysisTargetId,
+      );
+      const [reviewPreview, latestIngestion] = await Promise.all([
+        getReviewPreviewForOwnedTarget(
+          database,
+          context,
+          analysis.analysisTargetId,
+        ),
+        getLatestIngestionAttemptForOwnedTarget(
+          database,
+          context,
+          analysis.analysisTargetId,
+        ),
+      ]);
+
+      // Q&A history is restored separately when persisted history is available.
+      return {
+        analysis: savedAnalysisResponse(analysis),
+        target: targetResponse(target),
+        reviews: reviewPreview.reviews.map(reviewResponse),
+        reviewCount: reviewPreview.reviewCount,
+        averageRating: reviewPreview.averageRating,
+        latestIngestion: latestIngestion ?? null,
+      };
     },
   );
 

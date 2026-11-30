@@ -57,6 +57,7 @@ describe('saved analysis API', () => {
       answer: `${context.targetName}: ${context.reviews.length} reviews`,
     })),
   };
+  const fetchReviews = vi.fn().mockResolvedValue([]);
 
   beforeAll(async () => {
     connection = createDatabaseConnection(testDatabaseUrl);
@@ -67,13 +68,14 @@ describe('saved analysis API', () => {
 
   beforeEach(async () => {
     await connection.db.delete(analysisTargets);
+    fetchReviews.mockClear();
     app = Fastify();
     app.decorateRequest('authenticationContext', null);
     await app.register(
       async (api) =>
         registerApiRoutes(api, {
           database: connection.db,
-          reviewSource: { fetchReviews: vi.fn().mockResolvedValue([]) },
+          reviewSource: { fetchReviews },
           qaModel,
         }),
       { prefix: '/api' },
@@ -205,6 +207,162 @@ describe('saved analysis API', () => {
       headers: { 'x-test-user': 'owner_b' },
     });
     expect(otherOwnerGet.statusCode).toBe(404);
+  });
+
+  it('lists saved analyses newest first', async () => {
+    const targetId = await createTarget('list_order_owner');
+    await connection.db.insert(savedAnalyses).values([
+      {
+        ownerId: 'list_order_owner',
+        name: 'Older analysis',
+        sourceUrl: 'https://www.google.com/maps/place/Suggested+Cafe',
+        analysisTargetId: targetId,
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        ownerId: 'list_order_owner',
+        name: 'Newer analysis',
+        sourceUrl: 'https://www.google.com/maps/place/Suggested+Cafe',
+        analysisTargetId: targetId,
+        createdAt: new Date('2026-01-02T00:00:00.000Z'),
+      },
+    ]);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'list_order_owner' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(
+      response
+        .json<{ analyses: { name: string }[] }>()
+        .analyses.map((analysis) => analysis.name),
+    ).toEqual(['Newer analysis', 'Older analysis']);
+  });
+
+  it('reopens a saved analysis with its persisted preview and summary in a fresh app session', async () => {
+    const targetId = await createTarget('reopen_owner');
+    const savedResponse = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'reopen_owner' },
+      payload: { name: 'Named saved analysis', analysisTargetId: targetId },
+    });
+    const analysisId = savedResponse.json<{ analysis: { id: string } }>()
+      .analysis.id;
+    await connection.db.insert(reviews).values(
+      Array.from({ length: 10 }, (_, index) => ({
+        analysisTargetId: targetId,
+        text: `Persisted review ${index + 1}`,
+        rating: (index % 5) + 1,
+        sourceReviewId: `reopen-review-${index + 1}`,
+        createdAt: new Date(Date.UTC(2026, 0, index + 1)),
+      })),
+    );
+    await connection.db.insert(ingestionAttempts).values({
+      analysisTargetId: targetId,
+      status: 'succeeded',
+      receivedCount: 12,
+      savedCount: 10,
+      rejectedCount: 2,
+      errorMessage: null,
+    });
+    const reviewsBefore = await connection.db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, targetId));
+    const attemptsBefore = await connection.db
+      .select()
+      .from(ingestionAttempts)
+      .where(eq(ingestionAttempts.analysisTargetId, targetId));
+
+    const unauthorized = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${analysisId}/workspace`,
+      headers: { 'x-test-user': 'reopen_other_owner' },
+    });
+    expect(unauthorized.statusCode).toBe(404);
+
+    const unauthenticated = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${analysisId}/workspace`,
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const nonexistent = await app.inject({
+      method: 'GET',
+      url: '/api/analyses/98f8879e-e3ce-4996-a30a-54b3bc4c8b3f/workspace',
+      headers: { 'x-test-user': 'reopen_owner' },
+    });
+    expect(nonexistent.statusCode).toBe(404);
+
+    await app.close();
+    app = Fastify();
+    app.decorateRequest('authenticationContext', null);
+    await app.register(
+      async (api) =>
+        registerApiRoutes(api, {
+          database: connection.db,
+          reviewSource: { fetchReviews },
+          qaModel,
+        }),
+      { prefix: '/api' },
+    );
+    await app.ready();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${analysisId}/workspace`,
+      headers: { 'x-test-user': 'reopen_owner' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      analysis: {
+        id: analysisId,
+        name: 'Named saved analysis',
+        analysisTargetId: targetId,
+      },
+      target: {
+        id: targetId,
+        entityName: 'Suggested Cafe',
+        sourceUrl: 'https://www.google.com/maps/place/Suggested+Cafe',
+      },
+      reviewCount: 10,
+      averageRating: 3,
+      reviews: [
+        { sourceReviewId: 'reopen-review-10' },
+        { sourceReviewId: 'reopen-review-9' },
+        { sourceReviewId: 'reopen-review-8' },
+        { sourceReviewId: 'reopen-review-7' },
+        { sourceReviewId: 'reopen-review-6' },
+        { sourceReviewId: 'reopen-review-5' },
+        { sourceReviewId: 'reopen-review-4' },
+        { sourceReviewId: 'reopen-review-3' },
+      ],
+      latestIngestion: {
+        status: 'succeeded',
+        receivedCount: 12,
+        savedCount: 10,
+        rejectedCount: 2,
+      },
+    });
+    expect(response.json<{ reviews: unknown[] }>().reviews).toHaveLength(8);
+    expect(fetchReviews).not.toHaveBeenCalled();
+    expect(
+      await connection.db
+        .select()
+        .from(reviews)
+        .where(eq(reviews.analysisTargetId, targetId)),
+    ).toEqual(reviewsBefore);
+    expect(
+      await connection.db
+        .select()
+        .from(ingestionAttempts)
+        .where(eq(ingestionAttempts.analysisTargetId, targetId)),
+    ).toEqual(attemptsBefore);
   });
 
   it('renames only the display name and preserves the source, reviews, and Q&A context', async () => {

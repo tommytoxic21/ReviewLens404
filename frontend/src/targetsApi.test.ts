@@ -76,6 +76,71 @@ describe('targetsApi', () => {
     });
   });
 
+  it('loads the saved analysis identity with its persisted preview and summary', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        analysis: {
+          id: 'analysis-1',
+          name: 'Quarterly customer sentiment',
+          sourceUrl: 'https://maps.google.com/example',
+          analysisTargetId: 'target-1',
+        },
+        target: {
+          id: 'target-1',
+          entityName: 'Detected Coffee',
+          platform: 'google',
+          sourceUrl: 'https://maps.google.com/example',
+        },
+        latestIngestion: {
+          status: 'succeeded',
+          errorMessage: null,
+          receivedCount: 12,
+          savedCount: 10,
+          rejectedCount: 2,
+        },
+        reviews: [
+          {
+            id: 'review-1',
+            analysisTargetId: 'target-1',
+            sourceReviewId: 'source-1',
+            reviewText: 'Persisted review preview.',
+            rating: 4,
+            reviewerName: 'Reviewer',
+            reviewedAt: null,
+            reviewUrl: null,
+            createdAt: '2026-10-12T00:00:00.000Z',
+          },
+        ],
+        reviewCount: 10,
+        averageRating: 4.2,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      targetsApi.getAnalysis('session-token', 'analysis-1'),
+    ).resolves.toMatchObject({
+      id: 'target-1',
+      name: 'Detected Coffee',
+      analysisId: 'analysis-1',
+      analysisName: 'Quarterly customer sentiment',
+      ingestionStatus: 'succeeded',
+      rejectedCount: 2,
+      reviewCount: 10,
+      averageRating: 4.2,
+      reviews: [{ id: 'review-1', reviewText: 'Persisted review preview.' }],
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/analyses/analysis-1/workspace',
+      expect.objectContaining({
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer session-token',
+        },
+      }),
+    );
+  });
+
   it('loads named saved analyses independently from their target source', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({

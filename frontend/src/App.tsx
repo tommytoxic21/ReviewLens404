@@ -280,6 +280,42 @@ function Workspace() {
     }
   };
 
+  const saveAsAnalysis = async (
+    analysis: SavedAnalysis,
+    newName: string,
+  ): Promise<boolean> => {
+    setError('');
+    setNotice('');
+    try {
+      const copy = await targetsApi.saveAsAnalysis(
+        await token(),
+        analysis.id,
+        newName,
+      );
+      setAnalyses((current) => [copy, ...current]);
+      const sourceTarget = targets.find(
+        (target) => target.id === analysis.analysisTargetId,
+      );
+      setTargets((current) => [
+        {
+          id: copy.analysisTargetId,
+          name: sourceTarget?.name ?? analysis.name,
+          platform: sourceTarget?.platform ?? 'google',
+          sourceReference: copy.sourceReference,
+          reviews: [],
+        },
+        ...current,
+      ]);
+      setNotice('Analysis copied successfully.');
+      return true;
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not copy this analysis.',
+      );
+      return false;
+    }
+  };
+
   const ingest = async () => {
     if (!active) return;
     const targetId = active.id;
@@ -619,6 +655,7 @@ function Workspace() {
             if (target) void deletePlace(target);
           }}
           onRename={renameAnalysis}
+          onSaveAs={saveAsAnalysis}
           deletingId={deletingId}
         />
       )}

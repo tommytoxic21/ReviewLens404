@@ -35,6 +35,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByText('2 analyses saved')).toBeInTheDocument();
@@ -51,6 +52,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
     fireEvent.change(
@@ -81,6 +83,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
     fireEvent.click(
@@ -98,6 +101,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByRole('button', { name: 'Card view' })).toHaveAttribute(
@@ -124,6 +128,7 @@ describe('SavedPlaces', () => {
         onAdd={onAdd}
         onDelete={vi.fn()}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
     expect(screen.getByText('Your collection starts here')).toBeInTheDocument();
@@ -143,6 +148,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={onDelete}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
 
@@ -160,6 +166,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={onDelete}
         onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
         deletingId="target-joe"
       />,
     );
@@ -187,6 +194,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={onRename}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
 
@@ -217,6 +225,7 @@ describe('SavedPlaces', () => {
         onAdd={vi.fn()}
         onDelete={vi.fn()}
         onRename={onRename}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
       />,
     );
 
@@ -239,6 +248,98 @@ describe('SavedPlaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(
       screen.queryByRole('textbox', { name: 'Analysis name' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('creates a separately named copy and leaves the form open on failure', async () => {
+    const onSaveAs = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={onSaveAs}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+    );
+    const input = screen.getByRole('textbox', { name: 'Copy name' });
+    expect(input).toHaveValue("Joe's Pizza copy");
+    fireEvent.change(input, { target: { value: '  Archived pizza  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+
+    await waitFor(() => {
+      expect(onSaveAs).toHaveBeenCalledWith(analyses[0], 'Archived pizza');
+    });
+    expect(input).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('textbox', { name: 'Copy name' })).toBeNull();
+    });
+  });
+
+  it('rejects invalid copy names without invoking Save As', () => {
+    const onSaveAs = vi.fn().mockResolvedValue(true);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={onSaveAs}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+    );
+    const input = screen.getByRole('textbox', { name: 'Copy name' });
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Analysis name cannot be empty.',
+    );
+    expect(onSaveAs).not.toHaveBeenCalled();
+  });
+
+  it('rejects an overlong copy name and allows cancelling Save As', () => {
+    const onSaveAs = vi.fn().mockResolvedValue(true);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={onSaveAs}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+    );
+    const input = screen.getByRole('textbox', { name: 'Copy name' });
+    fireEvent.change(input, { target: { value: 'a'.repeat(201) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Analysis name must not exceed 200 characters.',
+    );
+    expect(onSaveAs).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByRole('textbox', { name: 'Copy name' }),
     ).not.toBeInTheDocument();
   });
 });

@@ -1,8 +1,14 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AuthenticationContext } from '../authentication.js';
-import type { Database } from '../db/client.js';
-import { savedAnalyses, type SavedAnalysis } from '../db/schema.js';
 import { requireAnalysisTargetForOwner } from '../analysisTargets/analysisTargetRepository.js';
+import type { Database } from '../db/client.js';
+import {
+  analysisTargets,
+  ingestionAttempts,
+  reviews,
+  savedAnalyses,
+  type SavedAnalysis,
+} from '../db/schema.js';
 
 export interface CreateSavedAnalysisInput {
   name?: string;
@@ -10,6 +16,10 @@ export interface CreateSavedAnalysisInput {
 }
 
 export interface RenameSavedAnalysisInput {
+  name: string;
+}
+
+export interface SaveAsSavedAnalysisInput {
   name: string;
 }
 
@@ -41,6 +51,21 @@ function validateUuid(value: string): void {
   }
 }
 
+export function validateSavedAnalysisName(value: string): string {
+  const name = value.trim();
+  if (!name) {
+    throw new SavedAnalysisValidationError(
+      'Analysis name must contain at least one non-whitespace character.',
+    );
+  }
+  if (name.length > 200) {
+    throw new SavedAnalysisValidationError(
+      'Analysis name must not exceed 200 characters.',
+    );
+  }
+  return name;
+}
+
 export async function createSavedAnalysis(
   db: Database,
   authenticationContext: AuthenticationContext,
@@ -54,19 +79,9 @@ export async function createSavedAnalysis(
   );
 
   const nameWasSupplied = input.name !== undefined && input.name !== null;
-  const suppliedName = typeof input.name === 'string' ? input.name.trim() : '';
-  if (nameWasSupplied && suppliedName.length === 0) {
-    throw new SavedAnalysisValidationError();
-  }
-  const name = suppliedName || target.entityName.trim();
-  if (!name) {
-    throw new SavedAnalysisValidationError();
-  }
-  if (name.length > 200) {
-    throw new SavedAnalysisValidationError(
-      'Analysis name must not exceed 200 characters.',
-    );
-  }
+  const name = nameWasSupplied
+    ? validateSavedAnalysisName(input.name ?? '')
+    : validateSavedAnalysisName(target.entityName);
 
   const [created] = await db
     .insert(savedAnalyses)
@@ -119,17 +134,7 @@ export async function renameSavedAnalysisForOwner(
   analysisId: string,
   input: RenameSavedAnalysisInput,
 ): Promise<SavedAnalysis> {
-  const name = input.name.trim();
-  if (!name) {
-    throw new SavedAnalysisValidationError(
-      'Analysis name must contain at least one non-whitespace character.',
-    );
-  }
-  if (name.length > 200) {
-    throw new SavedAnalysisValidationError(
-      'Analysis name must not exceed 200 characters.',
-    );
-  }
+  const name = validateSavedAnalysisName(input.name);
 
   await requireSavedAnalysisForOwner(db, authenticationContext, analysisId);
   const [renamed] = await db
@@ -140,4 +145,118 @@ export async function renameSavedAnalysisForOwner(
 
   if (!renamed) throw new SavedAnalysisAccessError();
   return renamed;
+}
+
+export async function saveAsSavedAnalysisForOwner(
+  db: Database,
+  authenticationContext: AuthenticationContext,
+  analysisId: string,
+  input: SaveAsSavedAnalysisInput,
+): Promise<SavedAnalysis> {
+  const name = validateSavedAnalysisName(input.name);
+  const source = await requireSavedAnalysisForOwner(
+    db,
+    authenticationContext,
+    analysisId,
+  );
+  await requireAnalysisTargetForOwner(
+    db,
+    authenticationContext,
+    source.analysisTargetId,
+  );
+
+  return db.transaction(async (tx) => {
+    const [sourceAnalysis] = await tx
+      .select()
+      .from(savedAnalyses)
+      .where(
+        and(
+          eq(savedAnalyses.id, analysisId),
+          eq(savedAnalyses.ownerId, authenticationContext.userId),
+        ),
+      )
+      .limit(1)
+      .for('update');
+
+    if (!sourceAnalysis) throw new SavedAnalysisAccessError();
+
+    const [sourceTarget] = await tx
+      .select()
+      .from(analysisTargets)
+      .where(
+        and(
+          eq(analysisTargets.id, sourceAnalysis.analysisTargetId),
+          eq(analysisTargets.ownerId, authenticationContext.userId),
+        ),
+      )
+      .limit(1)
+      .for('update');
+
+    if (!sourceTarget) throw new SavedAnalysisAccessError();
+
+    const [copyTarget] = await tx
+      .insert(analysisTargets)
+      .values({
+        ownerId: authenticationContext.userId,
+        entityName: sourceTarget.entityName,
+        platform: sourceTarget.platform,
+        sourceUrl: sourceAnalysis.sourceUrl,
+      })
+      .returning();
+
+    if (!copyTarget) throw new Error('Failed to copy analysis target.');
+
+    await tx.insert(reviews).select(
+      tx
+        .select({
+          id: sql<string>`gen_random_uuid()`.as('id'),
+          analysisTargetId: sql<string>`${copyTarget.id}::uuid`.as(
+            'analysis_target_id',
+          ),
+          text: reviews.text,
+          rating: reviews.rating,
+          sourceReviewId: reviews.sourceReviewId,
+          reviewerName: reviews.reviewerName,
+          reviewDate: reviews.reviewDate,
+          reviewUrl: reviews.reviewUrl,
+          sourceMetadata: reviews.sourceMetadata,
+          createdAt: reviews.createdAt,
+        })
+        .from(reviews)
+        .where(eq(reviews.analysisTargetId, sourceTarget.id)),
+    );
+
+    await tx.insert(ingestionAttempts).select(
+      tx
+        .select({
+          id: sql<string>`gen_random_uuid()`.as('id'),
+          analysisTargetId: sql<string>`${copyTarget.id}::uuid`.as(
+            'analysis_target_id',
+          ),
+          status: ingestionAttempts.status,
+          receivedCount: ingestionAttempts.receivedCount,
+          savedCount: ingestionAttempts.savedCount,
+          rejectedCount: ingestionAttempts.rejectedCount,
+          errorMessage: ingestionAttempts.errorMessage,
+          startedAt: ingestionAttempts.startedAt,
+          completedAt: ingestionAttempts.completedAt,
+        })
+        .from(ingestionAttempts)
+        .where(eq(ingestionAttempts.analysisTargetId, sourceTarget.id)),
+    );
+
+    // Save As starts with empty Q&A history; add history-copying here if it is persisted later.
+    const [copy] = await tx
+      .insert(savedAnalyses)
+      .values({
+        ownerId: authenticationContext.userId,
+        name,
+        sourceUrl: sourceAnalysis.sourceUrl,
+        analysisTargetId: copyTarget.id,
+      })
+      .returning();
+
+    if (!copy) throw new Error('Failed to create saved analysis copy.');
+    return copy;
+  });
 }

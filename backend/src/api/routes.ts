@@ -20,6 +20,7 @@ import {
   listSavedAnalysesForOwner,
   renameSavedAnalysisForOwner,
   requireSavedAnalysisForOwner,
+  saveAsSavedAnalysisForOwner,
   type CreateSavedAnalysisInput,
 } from '../analyses/savedAnalysisRepository.js';
 
@@ -163,6 +164,13 @@ export async function registerApiRoutes(
 
   app.post('/analyses', async (request, reply) => {
     const body = request.body as Partial<CreateSavedAnalysisInput> | null;
+    if (
+      body?.name !== undefined &&
+      body.name !== null &&
+      typeof body.name !== 'string'
+    ) {
+      throw new RequestValidationError('Analysis name must be a string.');
+    }
     const analysisTargetId = body?.analysisTargetId;
     if (typeof analysisTargetId !== 'string' || !analysisTargetId) {
       throw new RequestValidationError('Analysis target ID is required.');
@@ -177,6 +185,35 @@ export async function registerApiRoutes(
     );
     return reply.code(201).send({ analysis: savedAnalysisResponse(analysis) });
   });
+
+  app.post<{ Params: AnalysisParameters; Body: unknown }>(
+    '/analyses/:analysisId/save-as',
+    async (request, reply) => {
+      const body = request.body;
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== 'name') ||
+        !('name' in body) ||
+        typeof body.name !== 'string'
+      ) {
+        throw new RequestValidationError(
+          'Only a string analysis name can be provided.',
+        );
+      }
+
+      const analysis = await saveAsSavedAnalysisForOwner(
+        database,
+        authenticationContext(request),
+        request.params.analysisId,
+        { name: body.name },
+      );
+      return reply
+        .code(201)
+        .send({ analysis: savedAnalysisResponse(analysis) });
+    },
+  );
 
   app.get<{ Params: AnalysisParameters }>(
     '/analyses/:analysisId',

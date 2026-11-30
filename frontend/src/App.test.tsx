@@ -34,6 +34,7 @@ vi.mock('./targetsApi', () => ({
     get: vi.fn(),
     create: vi.fn(),
     renameAnalysis: vi.fn(),
+    saveAsAnalysis: vi.fn(),
     ingest: vi.fn(),
     remove: vi.fn(),
     ask: vi.fn(),
@@ -134,6 +135,114 @@ describe('App', () => {
       analysis.id,
       'New display name',
     );
+  });
+
+  it('adds a Save As copy to the collection immediately', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-source' });
+    const source = makeSavedAnalysis(target, 'Source analysis');
+    const copyTarget = makeTarget({ id: 'target-copy' });
+    const copy = makeSavedAnalysis(copyTarget, 'Independent copy');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
+    vi.mocked(targetsApi.saveAsAnalysis).mockResolvedValue(copy);
+    vi.mocked(targetsApi.get).mockResolvedValue(copyTarget);
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save as Source analysis' }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
+      target: { value: 'Independent copy' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+
+    const openCopy = await screen.findByRole('button', {
+      name: 'Open Independent copy dashboard',
+    });
+    expect(targetsApi.saveAsAnalysis).toHaveBeenCalledWith(
+      'test-token',
+      source.id,
+      'Independent copy',
+    );
+    fireEvent.click(openCopy);
+    await waitFor(() => {
+      expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-copy');
+    });
+  });
+
+  it('shows a Save As error and keeps the copy form available', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-copy-error' });
+    const source = makeSavedAnalysis(target, 'Copy error source');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
+    vi.mocked(targetsApi.saveAsAnalysis).mockRejectedValue(
+      new Error('Save As was rejected.'),
+    );
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save as Copy error source' }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
+      target: { value: 'Error copy' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Save As was rejected.',
+    );
+    expect(
+      screen.getByRole('textbox', { name: 'Copy name' }),
+    ).toBeInTheDocument();
+  });
+
+  it('can delete a newly created copy without removing the original', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({ id: 'target-delete-source' });
+    const source = makeSavedAnalysis(target, 'Source to keep');
+    const copyTarget = makeTarget({ id: 'target-delete-copy' });
+    const copy = makeSavedAnalysis(copyTarget, 'Copy to remove');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
+    vi.mocked(targetsApi.saveAsAnalysis).mockResolvedValue(copy);
+    vi.mocked(targetsApi.remove).mockResolvedValue(undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save as Source to keep' }),
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
+      target: { value: 'Copy to remove' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save copy' }));
+    await screen.findByRole('button', {
+      name: 'Open Copy to remove dashboard',
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete Copy to remove' }),
+    );
+
+    await waitFor(() => {
+      expect(targetsApi.remove).toHaveBeenCalledWith(
+        'test-token',
+        'target-delete-copy',
+      );
+    });
+    expect(
+      screen.getByRole('button', { name: 'Open Source to keep dashboard' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', {
+        name: 'Open Copy to remove dashboard',
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it('shows a rename failure and keeps the saved analysis unchanged', async () => {

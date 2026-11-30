@@ -158,6 +158,26 @@ export const targetsApi = {
       analysisTargetId: response.analysis.analysisTargetId,
     };
   },
+  saveAsAnalysis: async (
+    token: string,
+    analysisId: string,
+    name: string,
+  ): Promise<SavedAnalysis> => {
+    const response = await request<{ analysis: ApiSavedAnalysis }>(
+      `/api/analyses/${encodeURIComponent(analysisId)}/save-as`,
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      },
+    );
+    return {
+      id: response.analysis.id,
+      name: response.analysis.name,
+      sourceReference: response.analysis.sourceUrl,
+      analysisTargetId: response.analysis.analysisTargetId,
+    };
+  },
   get: async (token: string, id: string) => {
     const response = await request<ApiTargetWorkspace>(
       `/api/analysis-targets/${encodeURIComponent(id)}`,

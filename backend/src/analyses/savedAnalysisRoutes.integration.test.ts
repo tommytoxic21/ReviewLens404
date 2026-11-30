@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { resolve } from 'node:path';
+import { eq, sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import {
@@ -28,7 +29,12 @@ import {
   createDatabaseConnection,
   type DatabaseConnection,
 } from '../db/client.js';
-import { analysisTargets, reviews } from '../db/schema.js';
+import {
+  analysisTargets,
+  ingestionAttempts,
+  reviews,
+  savedAnalyses,
+} from '../db/schema.js';
 import { registerApiRoutes } from '../api/routes.js';
 import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
 
@@ -324,5 +330,275 @@ describe('saved analysis API', () => {
     expect(unchanged.json()).toMatchObject({
       analysis: { name: 'Unchanged name' },
     });
+  });
+
+  it('copies a saved analysis into an independent target with its persisted state', async () => {
+    const targetId = await createTarget('save_as_owner');
+    const savedResponse = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'save_as_owner' },
+      payload: { name: 'Original cafe analysis', analysisTargetId: targetId },
+    });
+    const sourceAnalysisId = savedResponse.json<{ analysis: { id: string } }>()
+      .analysis.id;
+    await connection.db.insert(reviews).values({
+      analysisTargetId: targetId,
+      text: 'Original persisted review.',
+      rating: 4,
+      sourceReviewId: 'stable-source-review-id',
+      reviewerName: 'Review Author',
+      reviewDate: '2026-10-12T00:00:00.000Z',
+      reviewUrl: 'https://example.test/review/1',
+      sourceMetadata: { verified: true },
+    });
+    await connection.db.insert(ingestionAttempts).values({
+      analysisTargetId: targetId,
+      status: 'succeeded',
+      receivedCount: 2,
+      savedCount: 1,
+      rejectedCount: 1,
+      startedAt: new Date('2026-10-12T00:00:00.000Z'),
+      completedAt: new Date('2026-10-12T00:01:00.000Z'),
+    });
+
+    const unauthorized = await app.inject({
+      method: 'POST',
+      url: `/api/analyses/${sourceAnalysisId}/save-as`,
+      headers: { 'x-test-user': 'other_owner' },
+      payload: { name: 'Unauthorized copy' },
+    });
+    expect(unauthorized.statusCode).toBe(404);
+
+    for (const name of ['', '   ', 'a'.repeat(201)]) {
+      const invalid = await app.inject({
+        method: 'POST',
+        url: `/api/analyses/${sourceAnalysisId}/save-as`,
+        headers: { 'x-test-user': 'save_as_owner' },
+        payload: { name },
+      });
+      expect(invalid.statusCode).toBe(400);
+    }
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/analyses/${sourceAnalysisId}/save-as`,
+      headers: { 'x-test-user': 'save_as_owner' },
+      payload: { name: 'Copied cafe analysis', ownerId: 'spoofed_owner' },
+    });
+    expect(response.statusCode).toBe(400);
+
+    const copyResponse = await app.inject({
+      method: 'POST',
+      url: `/api/analyses/${sourceAnalysisId}/save-as`,
+      headers: { 'x-test-user': 'save_as_owner' },
+      payload: { name: '  Copied cafe analysis  ' },
+    });
+    expect(copyResponse.statusCode, copyResponse.body).toBe(201);
+    const copy = copyResponse.json<{
+      analysis: {
+        id: string;
+        ownerId: string;
+        name: string;
+        sourceUrl: string;
+        analysisTargetId: string;
+      };
+    }>().analysis;
+    expect(copy).toMatchObject({
+      ownerId: 'save_as_owner',
+      name: 'Copied cafe analysis',
+      sourceUrl: 'https://www.google.com/maps/place/Suggested+Cafe',
+    });
+    expect(copy.id).not.toBe(sourceAnalysisId);
+    expect(copy.analysisTargetId).not.toBe(targetId);
+
+    const [sourceReview] = await connection.db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, targetId));
+    const [copiedReview] = await connection.db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, copy.analysisTargetId));
+    if (!sourceReview || !copiedReview) {
+      throw new Error('Expected the source and copied review records.');
+    }
+    expect(copiedReview).toMatchObject({
+      ...sourceReview,
+      id: expect.any(String),
+      analysisTargetId: copy.analysisTargetId,
+    });
+    expect(copiedReview.sourceReviewId).toBe(sourceReview.sourceReviewId);
+    expect(copiedReview.id).not.toBe(sourceReview.id);
+
+    const originalWorkspace = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${targetId}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+    });
+    const copiedWorkspace = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${copy.analysisTargetId}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+    });
+    expect(copiedWorkspace.json()).toMatchObject({
+      target: {
+        sourceUrl: originalWorkspace.json().target.sourceUrl,
+      },
+      reviews: [{ sourceReviewId: 'stable-source-review-id' }],
+      latestIngestion: {
+        status: 'succeeded',
+        receivedCount: 2,
+        savedCount: 1,
+        rejectedCount: 1,
+      },
+    });
+
+    await connection.db
+      .update(reviews)
+      .set({ text: 'Changed only in the copy.' })
+      .where(eq(reviews.analysisTargetId, copy.analysisTargetId));
+    const sourceAfterReviewChange = await connection.db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.analysisTargetId, targetId));
+    expect(sourceAfterReviewChange[0]?.text).toBe('Original persisted review.');
+
+    const renamedCopy = await app.inject({
+      method: 'PATCH',
+      url: `/api/analyses/${copy.id}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+      payload: { name: 'Renamed copy' },
+    });
+    expect(renamedCopy.statusCode).toBe(200);
+    const originalAfterRename = await app.inject({
+      method: 'GET',
+      url: `/api/analyses/${sourceAnalysisId}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+    });
+    expect(originalAfterRename.json()).toMatchObject({
+      analysis: { name: 'Original cafe analysis' },
+    });
+
+    const refreshedCopy = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${copy.analysisTargetId}/ingestions`,
+      headers: { 'x-test-user': 'save_as_owner' },
+      payload: {},
+    });
+    expect(refreshedCopy.statusCode).toBe(201);
+    const originalAfterRefresh = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${targetId}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+    });
+    expect(originalAfterRefresh.json().latestIngestion).toMatchObject({
+      receivedCount: 2,
+      savedCount: 1,
+      rejectedCount: 1,
+    });
+
+    const deleteCopy = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${copy.analysisTargetId}`,
+      headers: { 'x-test-user': 'save_as_owner' },
+    });
+    expect(deleteCopy.statusCode).toBe(204);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/analysis-targets/${targetId}`,
+          headers: { 'x-test-user': 'save_as_owner' },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/analyses/${sourceAnalysisId}`,
+          headers: { 'x-test-user': 'save_as_owner' },
+        })
+      ).statusCode,
+    ).toBe(200);
+  });
+
+  it('rolls back all copied rows if creating the saved-analysis record fails', async () => {
+    const targetId = await createTarget('rollback_owner');
+    const savedResponse = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers: { 'x-test-user': 'rollback_owner' },
+      payload: { name: 'Rollback source', analysisTargetId: targetId },
+    });
+    const sourceAnalysisId = savedResponse.json<{ analysis: { id: string } }>()
+      .analysis.id;
+    await connection.db.insert(reviews).values({
+      analysisTargetId: targetId,
+      text: 'Persisted before the copy.',
+      rating: 3,
+      sourceReviewId: 'rollback-source-review',
+    });
+
+    await connection.db.execute(
+      sql.raw(`
+        CREATE OR REPLACE FUNCTION test_fail_save_as_insert()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+          IF NEW.name = 'rollback-copy' THEN
+            RAISE EXCEPTION 'forced Save As failure';
+          END IF;
+          RETURN NEW;
+        END;
+        $$
+      `),
+    );
+    await connection.db.execute(
+      sql.raw(`
+        CREATE TRIGGER test_fail_save_as_insert_trigger
+        BEFORE INSERT ON saved_analyses
+        FOR EACH ROW EXECUTE FUNCTION test_fail_save_as_insert()
+      `),
+    );
+
+    try {
+      const failedCopy = await app.inject({
+        method: 'POST',
+        url: `/api/analyses/${sourceAnalysisId}/save-as`,
+        headers: { 'x-test-user': 'rollback_owner' },
+        payload: { name: 'rollback-copy' },
+      });
+      expect(failedCopy.statusCode).toBe(500);
+      expect(
+        await connection.db
+          .select()
+          .from(analysisTargets)
+          .where(eq(analysisTargets.ownerId, 'rollback_owner')),
+      ).toHaveLength(1);
+      expect(
+        await connection.db
+          .select()
+          .from(reviews)
+          .where(eq(reviews.analysisTargetId, targetId)),
+      ).toHaveLength(1);
+      expect(
+        await connection.db
+          .select()
+          .from(savedAnalyses)
+          .where(eq(savedAnalyses.ownerId, 'rollback_owner')),
+      ).toHaveLength(1);
+    } finally {
+      await connection.db.execute(
+        sql.raw(
+          'DROP TRIGGER IF EXISTS test_fail_save_as_insert_trigger ON saved_analyses',
+        ),
+      );
+      await connection.db.execute(
+        sql.raw('DROP FUNCTION IF EXISTS test_fail_save_as_insert()'),
+      );
+    }
   });
 });

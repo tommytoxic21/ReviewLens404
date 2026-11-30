@@ -137,6 +137,36 @@ describe('targetsApi', () => {
     );
   });
 
+  it('creates a Save As copy with the requested name', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        analysis: {
+          id: 'copy-analysis',
+          name: 'Copied cafe',
+          sourceUrl: 'https://www.google.com/maps/place/Coffee',
+          analysisTargetId: 'copy-target',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      targetsApi.saveAsAnalysis('token', 'source/analysis', 'Copied cafe'),
+    ).resolves.toEqual({
+      id: 'copy-analysis',
+      name: 'Copied cafe',
+      sourceReference: 'https://www.google.com/maps/place/Coffee',
+      analysisTargetId: 'copy-target',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/analyses/source%2Fanalysis/save-as',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'Copied cafe' }),
+      }),
+    );
+  });
+
   it('creates a target and saves its analysis with a display name', async () => {
     const fetchMock = vi
       .fn()

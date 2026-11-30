@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   listSavedAnalysesForOwner: vi.fn(),
   renameSavedAnalysisForOwner: vi.fn(),
   requireSavedAnalysisForOwner: vi.fn(),
+  saveAsSavedAnalysisForOwner: vi.fn(),
 }));
 
 vi.mock('../authentication.js', () => ({
@@ -29,6 +30,7 @@ vi.mock('../analyses/savedAnalysisRepository.js', () => ({
   listSavedAnalysesForOwner: mocks.listSavedAnalysesForOwner,
   renameSavedAnalysisForOwner: mocks.renameSavedAnalysisForOwner,
   requireSavedAnalysisForOwner: mocks.requireSavedAnalysisForOwner,
+  saveAsSavedAnalysisForOwner: mocks.saveAsSavedAnalysisForOwner,
 }));
 
 vi.mock('../ingestion/ingestionRepository.js', () => ({
@@ -76,6 +78,12 @@ describe('saved analysis routes', () => {
       }),
     );
     mocks.requireSavedAnalysisForOwner.mockResolvedValue(savedAnalysis);
+    mocks.saveAsSavedAnalysisForOwner.mockResolvedValue({
+      ...savedAnalysis,
+      id: 'copy-analysis-id',
+      name: 'Cafe feedback copy',
+      analysisTargetId: 'copy-target-id',
+    });
 
     app = Fastify();
     app.decorateRequest('authenticationContext', null);
@@ -95,6 +103,16 @@ describe('saved analysis routes', () => {
   });
 
   it('creates an analysis with the authenticated owner and returns its record', async () => {
+    const invalidName = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      payload: {
+        name: 12,
+        analysisTargetId: savedAnalysis.analysisTargetId,
+      },
+    });
+    expect(invalidName.statusCode).toBe(400);
+
     const response = await app.inject({
       method: 'POST',
       url: '/api/analyses',
@@ -188,5 +206,36 @@ describe('saved analysis routes', () => {
     }
 
     expect(mocks.renameSavedAnalysisForOwner).not.toHaveBeenCalled();
+  });
+
+  it('creates a Save As copy using the authenticated owner and only the new name', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/analyses/${savedAnalysis.id}/save-as`,
+      payload: { name: 'Cafe feedback copy', ownerId: 'untrusted-owner' },
+    });
+
+    expect(response.statusCode).toBe(400);
+
+    const validResponse = await app.inject({
+      method: 'POST',
+      url: `/api/analyses/${savedAnalysis.id}/save-as`,
+      payload: { name: 'Cafe feedback copy' },
+    });
+
+    expect(validResponse.statusCode).toBe(201);
+    expect(validResponse.json()).toMatchObject({
+      analysis: {
+        id: 'copy-analysis-id',
+        name: 'Cafe feedback copy',
+        analysisTargetId: 'copy-target-id',
+      },
+    });
+    expect(mocks.saveAsSavedAnalysisForOwner).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: 'authenticated-owner' },
+      savedAnalysis.id,
+      { name: 'Cafe feedback copy' },
+    );
   });
 });

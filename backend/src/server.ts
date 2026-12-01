@@ -2,7 +2,6 @@ import 'dotenv/config';
 
 import { buildApp } from './app.js';
 import { createDatabaseConnection } from './db/client.js';
-import { ingestionRoutes } from './ingestion/ingestionRoutes.js';
 import { SerpApiGoogleMapsReviewSource } from './reviews/serpApiGoogleMapsReviewSource.js';
 import { OpenAiReviewQa } from './qa/openAiReviewQa.js';
 
@@ -35,7 +34,6 @@ const app = buildApp({
   },
 });
 
-app.register(ingestionRoutes, { db: databaseConnection.db });
 app.addHook('onClose', () => databaseConnection.close());
 
 const port = Number(process.env.PORT ?? 3001);

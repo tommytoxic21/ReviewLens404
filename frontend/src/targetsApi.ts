@@ -54,6 +54,7 @@ export interface SavedAnalysis {
 
 export interface Review {
   id: string;
+  sourceReviewId?: string | null;
   reviewText: string;
   rating: number;
   reviewerName: string | null;

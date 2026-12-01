@@ -38,9 +38,12 @@ export function downloadAnalysis(
           [
             String(review.rating),
             review.reviewText,
-            review.reviewedAt ?? review.createdAt ?? '',
-            review.reviewerName?.trim() || 'Google Maps reviewer',
-            review.id ?? '',
+            review.reviewedAt ?? '',
+            review.reviewerName?.trim() ?? '',
+            // These prefixes identify local deduplication keys, not provider IDs.
+            /^(fallback|fingerprint):/.test(review.sourceReviewId ?? '')
+              ? ''
+              : (review.sourceReviewId ?? ''),
             review.reviewUrl ?? '',
           ]
             .map(csvValue)

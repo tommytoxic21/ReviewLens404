@@ -270,8 +270,15 @@ function Workspace() {
         sourceReference: active.sourceReference,
         analysisTargetId: active.id,
       };
+      const workspace =
+        format === 'csv'
+          ? {
+              ...active,
+              ...(await targetsApi.listReviews(await token(), active.id)),
+            }
+          : active;
       const qaHistory = format === 'markdown' ? await loadQaHistory() : [];
-      downloadAnalysis(analysis, format, active, qaHistory);
+      downloadAnalysis(analysis, format, workspace, qaHistory);
     } catch (err) {
       setError(
         err instanceof Error
@@ -851,9 +858,22 @@ function Workspace() {
           }}
           onRename={renameAnalysis}
           onSaveAs={saveAsAnalysis}
-          onLoadAnalysisWorkspace={async (analysis) =>
-            targetsApi.getAnalysis(await token(), analysis.id)
-          }
+          onLoadAnalysisWorkspace={async (analysis, format) => {
+            const sessionToken = await token();
+            const workspace = await targetsApi.getAnalysis(
+              sessionToken,
+              analysis.id,
+            );
+            return format === 'csv'
+              ? {
+                  ...workspace,
+                  ...(await targetsApi.listReviews(
+                    sessionToken,
+                    analysis.analysisTargetId,
+                  )),
+                }
+              : workspace;
+          }}
           onLoadQaHistory={async (analysis) =>
             targetsApi.listQaHistory(await token(), analysis.analysisTargetId)
           }

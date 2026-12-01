@@ -1,5 +1,10 @@
 # ReviewLens404 — Review Ingestion
 
+This documents the legacy Sprint 1 implementation. Its `/ingest` route is no
+longer registered in production. The application uses
+`POST /api/analysis-targets/:targetId/ingestions`; see the
+[current refresh implementation](../../../docs/SPRINT3_REFRESH_IMPLEMENTATION.md).
+
 ## Overview
 
 This module implements Sprint 1 Issues S1-019 through S1-023.

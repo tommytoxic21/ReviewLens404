@@ -1,4 +1,4 @@
-# Review-grounded Q&A and supporting evidence (S3-013)
+# Review-grounded Q&A and supporting reviews (S3-013, S3-014)
 
 ## Endpoint
 
@@ -9,7 +9,8 @@
 ```
 
 The successful response contains `answer`, `status` (`answered` or
-`insufficient_evidence`), `reviewsUsed`, `totalReviews`, and `evidence`.
+`insufficient_evidence`), `reviewsUsed`, `totalReviews`, `evidence`, and
+`supportingReviews`.
 
 ```ts
 type Evidence = {
@@ -25,7 +26,7 @@ type Evidence = {
 ```
 
 For new `answered` responses, `evidence: Evidence[]` contains one to five
-distinct, model-selected supporting excerpts, in model relevance order. The
+distinct, model-selected supporting excerpts, with representative reviews ordered first. The
 model is instructed to choose two to five when supported, including differing
 perspectives for mixed answers. The server never pads with arbitrary reviews.
 Absent metadata remains `null`. Excerpts use the existing context limits (at
@@ -35,7 +36,7 @@ reached); truncation does not add generated text or ellipses to the quotation.
 `reviewsUsed` still counts reviews supplied to the model, and `totalReviews`
 still counts the active target's full persisted dataset. Neither is a count of
 supporting matches. `insufficient_evidence` retains its existing explanation and
-returns `evidence: []`.
+returns `evidence: []` and `supportingReviews: []`.
 
 - `400`: bad target ID, empty or over-500-character question.
 - `401`: not authenticated.
@@ -46,7 +47,8 @@ returns `evidence: []`.
 
 An `answered` response with no verifiable supporting IDs is also unusable
 (`502`), and no history entry is saved. Invalid IDs are discarded; duplicate
-IDs are collapsed before applying the five-excerpt limit. IDs must be in both
+IDs are collapsed before choosing up to five representative excerpts. The entire
+validated selection is retained in `supportingReviews`. IDs must be in both
 the context actually supplied to the model and the current owned target's
 persisted dataset. Evidence is loaded again after the model call, and a deleted
 review or an excerpt whose text changed is not attached to the answer. The
@@ -65,12 +67,45 @@ newly selected representative support. Historical evidence is a snapshot from
 answer time, not a fresh citation selection on each history read. Saved analyses
 continue to use the same target and history.
 
-S3-014 can add a larger matching/supporting set separately, using persisted
-review IDs and the existing ownership checks. This representative list is not
-an exhaustive matching set or the complete review dataset. No review browsing,
-filtering, or matching-set endpoint is added here. The frontend displays this
-representative evidence beneath new answers and restored history; see the root
-README for presentation behavior and manual verification.
+## Larger supporting set (S3-014)
+
+The same structured `supportingReviewIds` array now selects all directly relevant
+reviews from the bounded model context (up to 80), placing representative reviews
+first. The prompt explicitly excludes reviews that were merely supplied as
+context. There is still only one model call per question; its output budget is
+4,096 tokens to accommodate the larger UUID list and concise answer.
+
+The service reuses the S3-013 context/current-dataset ID validation and duplicate
+removal for every selection, including IDs after the first five. `evidence`
+retains up to five bounded excerpts. `supportingReviews` contains the entire
+validated set in the same order, including those representatives, with **full
+persisted review text** and the same persisted identity/metadata fields. No
+arbitrary reviews are added to either set. `reviewsUsed` is the prompt-context
+count; `totalReviews` is the persisted dataset count at answer time; neither
+means the number of supporting reviews.
+
+These full review snapshots are stored in the existing history JSONB response.
+On history GET, the repository reads the current owned dataset once and annotates
+supporting snapshots with optional `availability: 'changed' | 'unavailable'`.
+`changed` means the text, rating, name, source date, source ID, or URL differs;
+`unavailable` means the original persisted ID is absent from the target. A new
+record with the same provider ID does not substitute for a missing persisted ID.
+The saved response is never rewritten by a history read. Legacy entries without
+`supportingReviews` remain unchanged and never acquire inferred relevance.
+
+The UI offers **View Supporting Reviews (N)** only when the selected set is larger
+than the representative evidence. It expands/collapses the full saved reviews,
+labels changed/unavailable records, and explains that this is a selected,
+answer-time set rather than the complete current dataset. Re-ingestion refreshes
+history availability annotations; all displayed text remains the version saved
+with the answer. Availability is checked on load, not continuously polled.
+Existing exports retain their representative/associated-evidence behavior.
+
+This selection is limited to reviews actually supplied to the model: it is not
+semantic retrieval or an exhaustive search across the full dataset. The backend
+verifies provenance and identity; relevance remains the model's responsibility.
+No new endpoint, migration, dependency, or search infrastructure is introduced.
+See the root README for manual verification.
 
 ## Architecture / security
 

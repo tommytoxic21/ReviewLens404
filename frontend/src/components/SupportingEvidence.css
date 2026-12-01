@@ -41,3 +41,23 @@
 .supporting-evidence__identity dd {
   margin: 2px 0 6px;
 }
+
+.supporting-reviews {
+  margin-top: 14px;
+}
+.supporting-reviews > summary {
+  cursor: pointer;
+  color: #344d81;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 0;
+}
+.supporting-evidence .supporting-evidence__availability {
+  margin-top: 8px;
+  color: #78551b;
+  font-size: 12px;
+}
+.supporting-reviews > .review-list__items {
+  max-height: 36rem;
+  overflow-y: auto;
+}

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import type { QaResponse, ReviewEvidence } from '../targetsApi';
 import SupportingEvidence from './SupportingEvidence';
 
@@ -82,6 +88,81 @@ describe('S3-013 supporting evidence', () => {
       within(cards[1]!).queryByText('Source review ID'),
     ).not.toBeInTheDocument();
   });
+
+  it('S3-014: expands and collapses the larger saved set with full text and availability labels', () => {
+    const supportingReviews = Array.from({ length: 6 }, (_, index) => ({
+      ...review,
+      id: `selected-${index}`,
+      text: `Full supporting review ${index}.`,
+      availability:
+        index === 0
+          ? ('changed' as const)
+          : index === 1
+            ? ('unavailable' as const)
+            : undefined,
+    }));
+    render(
+      <SupportingEvidence
+        response={{ ...response, supportingReviews }}
+        targetId="target-a"
+      />,
+    );
+    expect(
+      screen.getByRole('region', { name: 'Saved supporting reviews' }),
+    ).not.toBeVisible();
+    const toggle = screen.getByText('View Supporting Reviews (6)');
+    fireEvent.click(toggle);
+    const list = screen.getByRole('region', {
+      name: 'Saved supporting reviews',
+    });
+    expect(within(list).getAllByRole('article')).toHaveLength(6);
+    expect(
+      within(list).getByText('Full supporting review 5.'),
+    ).toBeInTheDocument();
+    expect(within(list).getByText('selected-5')).toBeInTheDocument();
+    expect(
+      within(list).getByText('Changed since this answer. Saved version shown.'),
+    ).toBeVisible();
+    expect(
+      within(list).getByText(
+        'No longer in the current dataset. Saved version shown.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/not the complete review dataset/)).toBeVisible();
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole('region', { name: 'Saved supporting reviews' }),
+    ).not.toBeVisible();
+    expect(
+      screen.getByRole('region', { name: 'Supporting Evidence' }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    undefined,
+    [],
+    [review],
+    [
+      { ...review, analysisTargetId: 'another-target' },
+      { ...review, analysisTargetId: undefined },
+    ],
+  ])(
+    'S3-014: omits the control when there is no larger valid set',
+    (supportingReviews) => {
+      render(
+        <SupportingEvidence
+          response={{ ...response, supportingReviews }}
+          targetId="target-a"
+        />,
+      );
+      expect(
+        screen.queryByText(/View Supporting Reviews/),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('region', { name: 'Supporting Evidence' }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it('renders text literally and tolerates missing metadata or relative dates', () => {
     render(

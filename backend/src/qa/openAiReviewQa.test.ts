@@ -56,6 +56,13 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
     const body = JSON.parse(String(init.body));
     expect(body.model).toBe('test-model');
     expect(body.store).toBe(false);
+    expect(body.max_output_tokens).toBeGreaterThanOrEqual(4096);
+    expect(body.instructions).toContain(
+      'all supplied reviews directly relevant',
+    );
+    expect(body.instructions).toContain(
+      'Do not classify a review as relevant merely because',
+    );
     expect(body.instructions).toBe(REVIEW_QA_INSTRUCTIONS);
     expect(body.text.format.type).toBe('json_schema');
     expect(body.text.format.strict).toBe(true);
@@ -63,7 +70,7 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
     expect(body.text.format.schema.properties.supportingReviewIds).toEqual({
       type: 'array',
       items: { type: 'string' },
-      maxItems: 5,
+      maxItems: 80,
     });
     expect(body.instructions).toContain(
       'two to five distinct representative reviews',

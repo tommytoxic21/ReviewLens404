@@ -14,12 +14,14 @@ export interface SupportingReviewEvidence extends ReviewEvidence {
   sourceReviewId: string | null;
   reviewerName: string | null;
   reviewUrl: string | null;
+  availability?: 'changed' | 'unavailable';
 }
 
 export type ReviewQaResponse = ReviewQaResult & {
   reviewsUsed: number;
   totalReviews: number;
   evidence: SupportingReviewEvidence[];
+  supportingReviews: SupportingReviewEvidence[];
 };
 
 export class ReviewQaError extends Error {
@@ -55,6 +57,7 @@ export async function answerQuestionForTarget(
   const answer = await model.answer(question, context);
 
   const evidence: SupportingReviewEvidence[] = [];
+  const supportingReviews: SupportingReviewEvidence[] = [];
   if (answer.status === 'answered') {
     // Recheck ownership and current persistence after the provider call. IDs
     // must also have been in the bounded context the model actually analyzed.
@@ -76,17 +79,20 @@ export async function answerQuestionForTarget(
       const text = stored.text.trim().slice(0, supplied.text.length);
       // Do not attach changed text to an answer about an older excerpt.
       if (text !== supplied.text) continue;
-      evidence.push({
+      const snapshot: SupportingReviewEvidence = {
         id: stored.id,
         analysisTargetId: stored.analysisTargetId,
-        text,
+        text: stored.text,
         rating: stored.rating,
         reviewedAt: stored.reviewDate,
         sourceReviewId: stored.sourceReviewId,
         reviewerName: stored.reviewerName,
         reviewUrl: stored.reviewUrl,
-      });
-      if (evidence.length === MAX_SUPPORTING_REVIEWS) break;
+      };
+      supportingReviews.push(snapshot);
+      if (evidence.length < MAX_SUPPORTING_REVIEWS) {
+        evidence.push({ ...snapshot, text });
+      }
     }
 
     if (evidence.length === 0) {
@@ -103,6 +109,7 @@ export async function answerQuestionForTarget(
     reviewsUsed: context.reviews.length,
     totalReviews: context.totalReviewCount,
     evidence,
+    supportingReviews,
   };
 
   await saveQaHistoryForOwnedTarget(

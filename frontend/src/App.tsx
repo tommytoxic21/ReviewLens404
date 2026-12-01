@@ -62,8 +62,6 @@ function Workspace() {
     return value;
   }, [getToken]);
 
-  const activeTargetId = active?.id;
-
   // A new workspace object also means the persisted dataset was refreshed.
   const loadReviews = useCallback(
     async (signal: AbortSignal, filters: ReviewFilters) => {
@@ -76,10 +74,10 @@ function Workspace() {
   );
 
   const loadQaHistory = useCallback(async () => {
-    if (!activeTargetId) return [];
+    if (!active) return [];
 
-    return targetsApi.listQaHistory(await token(), activeTargetId);
-  }, [activeTargetId, token]);
+    return targetsApi.listQaHistory(await token(), active.id);
+  }, [active, token]);
 
   const openTarget = useCallback(
     async (id: string, fallbackPath?: string) => {

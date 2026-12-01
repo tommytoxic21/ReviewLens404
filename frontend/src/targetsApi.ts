@@ -8,6 +8,7 @@ export interface ReviewEvidence {
   sourceReviewId?: string | null;
   reviewerName?: string | null;
   reviewUrl?: string | null;
+  availability?: 'changed' | 'unavailable';
 }
 
 export interface QaResponse {
@@ -16,6 +17,7 @@ export interface QaResponse {
   reviewsUsed: number;
   totalReviews: number;
   evidence?: ReviewEvidence[];
+  supportingReviews?: ReviewEvidence[];
 }
 
 export interface QaHistoryEntry {

@@ -97,7 +97,8 @@
 .review-list__byline strong {
   font-size: 14px;
 }
-.review-list__byline time {
+.review-list__byline time,
+.review-list__date {
   color: #718096;
   font-size: 12px;
 }

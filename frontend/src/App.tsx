@@ -18,6 +18,7 @@ import SavedPlaces from './components/SavedPlaces';
 import ReviewsList from './components/ReviewsList';
 import { downloadAnalysis } from './analysisExport';
 import type { ExportFormat } from './analysisExport';
+import ReviewBrowser from './components/ReviewBrowser';
 import './App.css';
 import ReviewQA from './components/ReviewQA';
 
@@ -59,6 +60,17 @@ function Workspace() {
   }, [getToken]);
 
   const activeTargetId = active?.id;
+
+  // A new workspace object also means the persisted dataset was refreshed.
+  const loadReviews = useCallback(
+    async (signal: AbortSignal) => {
+      if (!active) throw new Error('Select an analysis to browse reviews.');
+      const sessionToken = await token();
+      signal.throwIfAborted();
+      return targetsApi.listReviews(sessionToken, active.id, signal);
+    },
+    [active, token],
+  );
 
   const loadQaHistory = useCallback(async () => {
     if (!activeTargetId) return [];
@@ -807,12 +819,15 @@ function Workspace() {
             }
           />
 
-          <ReviewsList
-            key={`reviews-${active.id}`}
-            placeName={active.name}
-            reviews={active.reviews ?? []}
-            totalReviewCount={active.reviewCount}
-          />
+          {loading ? (
+            <p role="status">Loading all reviews…</p>
+          ) : (
+            <ReviewBrowser
+              key={`reviews-${active.analysisId ?? active.id}`}
+              placeName={active.name}
+              onLoadReviews={loadReviews}
+            />
+          )}
         </div>
       )}
       {!loading && !showForm && !active && (

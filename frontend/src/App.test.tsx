@@ -456,7 +456,9 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Save as Source analysis' }),
+      await screen.findByRole('button', {
+        name: 'Save as Source analysis',
+      }),
     );
     fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
       target: { value: 'Independent copy' },

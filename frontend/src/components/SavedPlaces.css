@@ -143,6 +143,7 @@
   text-align: left;
 }
 .saved-place-card__rename-button,
+.saved-place-card__export-button,
 .saved-place-card__rename-cancel,
 .saved-place-card__rename-save {
   padding: 11px 18px;
@@ -153,7 +154,37 @@
   font-weight: 700;
   text-align: left;
 }
+.saved-place-card__export {
+  display: grid;
+}
+.saved-place-card__export-button {
+  width: 100%;
+}
+.saved-place-card__export-menu {
+  display: grid;
+  padding: 4px 12px 8px;
+  border-top: 1px solid #eef1f7;
+  background: #fff;
+}
+.saved-place-card__export-menu button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  color: #3559bd;
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+.saved-place-card__export-menu button:hover {
+  background: #f5f7ff;
+}
+.saved-place-card__export-error {
+  margin: 0 0 12px;
+  color: #a22222;
+  font-size: 13px;
+}
 .saved-place-card__rename-button:hover:not(:disabled),
+.saved-place-card__export-button:hover:not(:disabled),
 .saved-place-card__rename-cancel:hover:not(:disabled) {
   background: #f5f7ff;
 }
@@ -194,6 +225,7 @@
   border-color: #365bc7;
 }
 .saved-place-card__rename button:disabled,
+.saved-place-card__export-button:disabled,
 .saved-place-card__rename-button:disabled {
   opacity: 0.5;
 }

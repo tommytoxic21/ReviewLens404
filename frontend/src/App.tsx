@@ -741,6 +741,9 @@ function Workspace() {
           }}
           onRename={renameAnalysis}
           onSaveAs={saveAsAnalysis}
+          onLoadAnalysisWorkspace={async (analysis) =>
+            targetsApi.getAnalysis(await token(), analysis.id)
+          }
           deletingId={deletingId}
         />
       )}

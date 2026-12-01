@@ -15,7 +15,6 @@ import {
 import { targetsApi } from './targetsApi';
 import type { AnalysisTarget, SavedAnalysis } from './targetsApi';
 import SavedPlaces from './components/SavedPlaces';
-import ReviewsList from './components/ReviewsList';
 import { downloadAnalysis } from './analysisExport';
 import type { ExportFormat } from './analysisExport';
 import ReviewBrowser from './components/ReviewBrowser';

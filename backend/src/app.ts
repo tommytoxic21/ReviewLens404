@@ -7,6 +7,8 @@ import {
 } from './api/routes.js';
 import { AnalysisTargetAccessError } from './analysisTargets/analysisTargetRepository.js';
 import { AnalysisTargetValidationError } from './analysisTargets/analysisTargetValidation.js';
+import { AnalysisTemplateAccessError } from './analysisTemplates/analysisTemplateRepository.js';
+import { AnalysisTemplateValidationError } from './analysisTemplates/analysisTemplateValidation.js';
 import { IngestionError } from './ingestion/ingestionService.js';
 import { ReviewQaError } from './qa/qaService.js';
 import { ReviewFilterValidationError } from './reviews/reviewFilters.js';
@@ -42,7 +44,9 @@ export function buildApp(options: BuildAppOptions = {}) {
       error instanceof IngestionError ||
       error instanceof ReviewQaError ||
       error instanceof SavedAnalysisAccessError ||
-      error instanceof SavedAnalysisValidationError
+      error instanceof SavedAnalysisValidationError ||
+      error instanceof AnalysisTemplateAccessError ||
+      error instanceof AnalysisTemplateValidationError
     ) {
       return reply.code(error.statusCode).send({ error: error.message });
     }

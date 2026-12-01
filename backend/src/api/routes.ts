@@ -9,7 +9,14 @@ import {
   type CreateAnalysisTargetInput,
 } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
-import type { Review } from '../db/schema.js';
+import type { AnalysisTemplate, Review } from '../db/schema.js';
+import {
+  createAnalysisTemplate,
+  deleteAnalysisTemplateForOwner,
+  listAnalysisTemplatesForOwner,
+  requireAnalysisTemplateForOwner,
+  updateAnalysisTemplateForOwner,
+} from '../analysisTemplates/analysisTemplateRepository.js';
 import { getLatestIngestionAttemptForOwnedTarget } from '../ingestion/ingestionRepository.js';
 import { ingestReviewsForOwnedTarget } from '../ingestion/ingestionService.js';
 import {
@@ -35,6 +42,20 @@ interface TargetParameters {
 
 interface AnalysisParameters {
   analysisId: string;
+}
+
+interface TemplateParameters {
+  templateId: string;
+}
+
+function templateResponse(template: AnalysisTemplate) {
+  return {
+    id: template.id,
+    name: template.name,
+    questions: template.questions,
+    createdAt: template.createdAt,
+    updatedAt: template.updatedAt,
+  };
 }
 
 export class RequestValidationError extends Error {
@@ -129,6 +150,60 @@ export async function registerApiRoutes(
 
   app.addHook('preHandler', requireAuthentication);
   registerReviewQaRoutes(app, { database, model: dependencies.qaModel });
+
+  app.post('/analysis-templates', async (request, reply) => {
+    const template = await createAnalysisTemplate(
+      database,
+      authenticationContext(request),
+      request.body,
+    );
+    return reply.code(201).send({ template: templateResponse(template) });
+  });
+
+  app.get('/analysis-templates', async (request) => {
+    const templates = await listAnalysisTemplatesForOwner(
+      database,
+      authenticationContext(request),
+    );
+    return { templates: templates.map(templateResponse) };
+  });
+
+  app.get<{ Params: TemplateParameters }>(
+    '/analysis-templates/:templateId',
+    async (request) => {
+      const template = await requireAnalysisTemplateForOwner(
+        database,
+        authenticationContext(request),
+        request.params.templateId,
+      );
+      return { template: templateResponse(template) };
+    },
+  );
+
+  app.patch<{ Params: TemplateParameters }>(
+    '/analysis-templates/:templateId',
+    async (request) => {
+      const template = await updateAnalysisTemplateForOwner(
+        database,
+        authenticationContext(request),
+        request.params.templateId,
+        request.body,
+      );
+      return { template: templateResponse(template) };
+    },
+  );
+
+  app.delete<{ Params: TemplateParameters }>(
+    '/analysis-templates/:templateId',
+    async (request, reply) => {
+      await deleteAnalysisTemplateForOwner(
+        database,
+        authenticationContext(request),
+        request.params.templateId,
+      );
+      return reply.code(204).send();
+    },
+  );
 
   app.get('/analysis-targets', async (request) => {
     const targets = await listAnalysisTargetsForOwner(

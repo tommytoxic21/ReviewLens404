@@ -371,7 +371,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     expect(input).toHaveValue("Joe's Pizza copy");
@@ -403,7 +403,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     fireEvent.change(input, { target: { value: '   ' } });
@@ -429,7 +429,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     fireEvent.change(input, { target: { value: 'a'.repeat(201) } });

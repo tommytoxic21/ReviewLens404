@@ -296,7 +296,10 @@ function openAiResponse(status: string, answer: string): Response {
         {
           type: 'message',
           content: [
-            { type: 'output_text', text: JSON.stringify({ status, answer }) },
+            {
+              type: 'output_text',
+              text: JSON.stringify({ status, answer, supportingReviewIds: [] }),
+            },
           ],
         },
       ],

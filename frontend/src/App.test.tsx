@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react';
 import App from './App';
 import { targetsApi } from './targetsApi';
-import type { AnalysisTarget } from './targetsApi';
+import type { AnalysisTarget, QaHistoryEntry } from './targetsApi';
 
 const authState = vi.hoisted(() => ({
   signedIn: false,
@@ -39,6 +39,8 @@ vi.mock('./targetsApi', () => ({
     ingest: vi.fn(),
     remove: vi.fn(),
     ask: vi.fn(),
+    listQaHistory: vi.fn(),
+    clearQaHistory: vi.fn(),
   },
 }));
 
@@ -64,8 +66,27 @@ function makeSavedAnalysis(target: AnalysisTarget, name = target.name) {
   };
 }
 
+function makeQaHistoryEntry(targetId: string, answer: string): QaHistoryEntry {
+  return {
+    id: `history-${targetId}`,
+    analysisTargetId: targetId,
+    question: 'How is the service?',
+    response: {
+      status: 'answered',
+      answer,
+      reviewsUsed: 1,
+      totalReviews: 1,
+    },
+    createdAt: '2026-12-01T06:44:42.864Z',
+  };
+}
+
 beforeEach(() => {
   vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([]);
+  vi.mocked(targetsApi.listQaHistory).mockReset();
+  vi.mocked(targetsApi.listQaHistory).mockResolvedValue([]);
+  vi.mocked(targetsApi.clearQaHistory).mockReset();
+  vi.mocked(targetsApi.clearQaHistory).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -706,6 +727,12 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/targets/target-b');
     expect(targetsApi.get).toHaveBeenCalledWith('test-token', 'target-b');
 
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'How is the service?' }),
+      ).toBeEnabled();
+    });
+
     fireEvent.click(
       screen.getByRole('button', { name: 'How is the service?' }),
     );
@@ -891,11 +918,31 @@ describe('App', () => {
       throw new Error('Unexpected target.');
     });
 
+    vi.mocked(targetsApi.listQaHistory).mockImplementation(
+      async (_token, id) => {
+        const askedTargetB = vi
+          .mocked(targetsApi.ask)
+          .mock.calls.some(([, targetId]) => targetId === 'target-b');
+
+        if (id === 'target-b' && askedTargetB) {
+          return [makeQaHistoryEntry('target-b', 'Service Desk answer only.')];
+        }
+
+        return [];
+      },
+    );
+
     render(<App />);
 
     expect(
       await screen.findByText('Battery life lasts all day.'),
     ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'How is the service?' }),
+      ).toBeEnabled();
+    });
 
     fireEvent.click(
       screen.getByRole('button', { name: 'How is the service?' }),
@@ -922,6 +969,12 @@ describe('App', () => {
       screen.queryByText('Battery life lasts all day.'),
     ).not.toBeInTheDocument();
 
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'How is the service?' }),
+      ).toBeEnabled();
+    });
+
     fireEvent.click(
       screen.getByRole('button', { name: 'How is the service?' }),
     );
@@ -947,6 +1000,72 @@ describe('App', () => {
       'target-b',
       'How is the service?',
     );
+  });
+
+  it('S3-008: clears only the active target history and preserves imported reviews', async () => {
+    authState.signedIn = true;
+
+    window.history.replaceState({}, '', '/targets/target-clear');
+
+    const target = makeTarget({
+      id: 'target-clear',
+      name: 'Coffee Shop',
+      ingestionStatus: 'succeeded',
+      reviewCount: 1,
+      reviews: [
+        {
+          id: 'preserved-review',
+          reviewText: 'Excellent coffee and service.',
+          rating: 5,
+          reviewerName: 'Reviewer',
+          reviewedAt: null,
+          reviewUrl: null,
+        },
+      ],
+    });
+
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.get).mockResolvedValue(target);
+
+    vi.mocked(targetsApi.listQaHistory).mockResolvedValue([
+      makeQaHistoryEntry(target.id, 'Customers appreciate the coffee.'),
+    ]);
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(<App />);
+
+    expect(
+      await screen.findByText('Customers appreciate the coffee.'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear History' }));
+
+    expect(
+      await screen.findByText('No saved questions yet.'),
+    ).toBeInTheDocument();
+
+    expect(targetsApi.clearQaHistory).toHaveBeenCalledExactlyOnceWith(
+      'test-token',
+      'target-clear',
+    );
+
+    expect(
+      screen.getByText('Excellent coffee and service.'),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByRole('heading', { name: 'Coffee Shop' }),
+    ).toBeInTheDocument();
+
+    expect(
+      screen.queryByText('Customers appreciate the coffee.'),
+    ).not.toBeInTheDocument();
+
+    expect(targetsApi.remove).not.toHaveBeenCalled();
+    expect(targetsApi.ingest).not.toHaveBeenCalled();
+
+    expect(window.location.pathname).toBe('/targets/target-clear');
   });
 
   it('shows the sign-in action when signed out', () => {
@@ -992,6 +1111,12 @@ describe('App', () => {
       vi.mocked(targetsApi.get).mockResolvedValue(target);
       vi.mocked(targetsApi.ask).mockResolvedValue('Customers like the food.');
 
+      vi.mocked(targetsApi.listQaHistory)
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([
+          makeQaHistoryEntry('active-1', 'Customers like the food.'),
+        ]);
+
       render(<App />);
 
       expect(
@@ -1002,6 +1127,12 @@ describe('App', () => {
       expect(screen.getByText('3')).toBeInTheDocument();
       expect(screen.getAllByText(importLabel).length).toBeGreaterThan(0);
       expect(screen.getByText('Great food')).toBeInTheDocument();
+
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: 'How is the service?' }),
+        ).toBeEnabled();
+      });
 
       fireEvent.click(
         screen.getByRole('button', { name: 'How is the service?' }),

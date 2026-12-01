@@ -43,6 +43,13 @@
       "when": 1794877200000,
       "tag": "0005_saved_analyses",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796106593872,
+      "tag": "0006_qa_history",
+      "breakpoints": true
     }
   ]
 }

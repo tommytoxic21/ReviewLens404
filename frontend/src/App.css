@@ -91,6 +91,40 @@ h3 {
   gap: 10px;
   flex-wrap: wrap;
 }
+.dashboard-export {
+  position: relative;
+}
+.dashboard-export__menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 150px;
+  display: grid;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid #dfe5ef;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(30, 48, 84, 0.14);
+}
+.dashboard-export__menu button {
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 6px;
+  text-align: left;
+  color: #263952;
+  background: transparent;
+  font-weight: 650;
+}
+.dashboard-export__menu button:hover:not(:disabled),
+.dashboard-export__menu button:focus-visible {
+  background: #f1f4fb;
+}
+.dashboard-export__menu button:disabled {
+  opacity: 0.5;
+}
 .button {
   padding: 11px 17px;
   border-radius: 9px;

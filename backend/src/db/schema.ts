@@ -143,6 +143,12 @@ export const qaHistory = pgTable(
         ReviewQaResult & {
           reviewsUsed: number;
           totalReviews: number;
+          evidence?: {
+            id: string;
+            rating: number;
+            text: string;
+            reviewedAt: string | null;
+          }[];
         }
       >()
       .notNull(),

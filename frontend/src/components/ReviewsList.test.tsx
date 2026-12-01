@@ -89,17 +89,22 @@ describe('ReviewsList', () => {
     expect(screen.getByText('3 reviews')).toBeInTheDocument();
   });
 
-  it('filters reviews by star rating', () => {
-    render(<ReviewsList placeName="Joe's Pizza" reviews={sampleReviews} />);
-    fireEvent.change(screen.getByLabelText('Rating'), {
-      target: { value: '2' },
-    });
+  it('renders the supplied matching dataset without a competing rating selector', () => {
+    render(
+      <ReviewsList
+        placeName="Joe's Pizza"
+        reviews={[sampleReviews[1]]}
+        filtersActive
+      />,
+    );
     expect(
       screen.getByText('Long wait despite the good food.'),
     ).toBeInTheDocument();
     expect(
       screen.queryByText('Great pizza and friendly staff.'),
     ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rating')).not.toBeInTheDocument();
+    expect(screen.getByText('1 matching review')).toBeInTheDocument();
   });
 
   it('sorts by highest rating when selected', () => {

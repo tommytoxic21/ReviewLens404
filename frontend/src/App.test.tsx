@@ -10,7 +10,11 @@ import {
 } from '@testing-library/react';
 import App from './App';
 import { targetsApi } from './targetsApi';
-import type { AnalysisTarget, QaHistoryEntry } from './targetsApi';
+import type {
+  AnalysisTarget,
+  QaHistoryEntry,
+  ReviewDataset,
+} from './targetsApi';
 
 const authState = vi.hoisted(() => ({
   signedIn: false,
@@ -108,6 +112,181 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  it.each(['success', 'failure'])(
+    'S3-016 preserves applied filters when an import ends in %s without filtering Q&A',
+    async (outcome) => {
+      authState.signedIn = true;
+      window.history.replaceState({}, '', '/analyses/analysis-filtered');
+      const review = {
+        id: 'old',
+        reviewText: 'Old four-star review',
+        rating: 4,
+        reviewerName: null,
+        reviewedAt: '2026-01-10',
+        reviewUrl: null,
+      };
+      const target = makeTarget({
+        analysisId: 'analysis-filtered',
+        reviews: [review],
+        reviewCount: 1,
+      });
+      const updated = {
+        ...review,
+        id: 'new',
+        reviewText: 'Current five-star review',
+        rating: 5,
+      };
+      vi.mocked(targetsApi.list).mockResolvedValue([target]);
+      vi.mocked(targetsApi.getAnalysis)
+        .mockResolvedValueOnce(target)
+        .mockResolvedValue({
+          ...target,
+          reviews: [review, updated],
+          reviewCount: 2,
+        });
+      vi.mocked(targetsApi.listReviews)
+        .mockResolvedValueOnce({ reviews: [review], reviewCount: 1 })
+        .mockResolvedValueOnce({ reviews: [], reviewCount: 0 })
+        .mockResolvedValue({ reviews: [updated], reviewCount: 1 });
+      vi.mocked(targetsApi.listQaHistory).mockResolvedValue([
+        makeQaHistoryEntry(target.id, 'Previously saved answer'),
+      ]);
+      if (outcome === 'success')
+        vi.mocked(targetsApi.ingest).mockResolvedValue({
+          attempt: {
+            status: 'succeeded',
+            errorMessage: null,
+            rejectedCount: 0,
+          },
+        });
+      else
+        vi.mocked(targetsApi.ingest).mockRejectedValue(
+          new Error('Provider unavailable.'),
+        );
+      render(<App />);
+      await screen.findByText('Old four-star review');
+      await screen.findByText('Previously saved answer');
+      fireEvent.change(screen.getByLabelText('Minimum rating'), {
+        target: { value: '5' },
+      });
+      fireEvent.change(screen.getByLabelText('Start date'), {
+        target: { value: '2026-01-01' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+      await screen.findByText('No reviews match these filters');
+      expect(targetsApi.listReviews).toHaveBeenLastCalledWith(
+        'test-token',
+        target.id,
+        expect.any(AbortSignal),
+        { minRating: 5, startDate: '2026-01-01' },
+      );
+      expect(
+        screen.queryByText('Old four-star review'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/your question/i)).toBeEnabled();
+      expect(screen.getByText('Previously saved answer')).toBeInTheDocument();
+      expect(targetsApi.ingest).not.toHaveBeenCalled();
+      expect(targetsApi.ask).not.toHaveBeenCalled();
+      expect(targetsApi.clearQaHistory).not.toHaveBeenCalled();
+      expect(targetsApi.listQaHistory).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Import reviews' }));
+      await screen.findByText('Current five-star review');
+      expect(
+        screen.queryByText('Old four-star review'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Minimum rating')).toHaveValue('5');
+      expect(screen.getByLabelText('Start date')).toHaveValue('2026-01-01');
+      expect(screen.getByText('1 matching review')).toBeInTheDocument();
+      expect(targetsApi.listReviews).toHaveBeenLastCalledWith(
+        'test-token',
+        target.id,
+        expect.any(AbortSignal),
+        { minRating: 5, startDate: '2026-01-01' },
+      );
+      expect(screen.getByText('Previously saved answer')).toBeInTheDocument();
+    },
+  );
+
+  it('S3-016 resets filters on analysis switches and ignores the old filtered response', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-first');
+    const review = {
+      id: 'first',
+      reviewText: 'First review',
+      rating: 4,
+      reviewerName: null,
+      reviewedAt: null,
+      reviewUrl: null,
+    };
+    const first = makeTarget({
+      id: 'first',
+      analysisId: 'analysis-first',
+      reviews: [review],
+    });
+    const secondReview = {
+      ...review,
+      id: 'second',
+      reviewText: 'Second analysis review',
+    };
+    const second = makeTarget({
+      id: 'second',
+      name: 'Second place',
+      analysisId: 'analysis-second',
+      reviews: [secondReview],
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([first, second]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      { ...makeSavedAnalysis(first), id: 'analysis-first' },
+      { ...makeSavedAnalysis(second), id: 'analysis-second' },
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockImplementation(async (_token, id) =>
+      id === 'analysis-first' ? first : second,
+    );
+    let resolve!: (value: ReviewDataset) => void;
+    const pending = new Promise<ReviewDataset>((done) => {
+      resolve = done;
+    });
+    vi.mocked(targetsApi.listReviews)
+      .mockResolvedValueOnce({ reviews: [review], reviewCount: 1 })
+      .mockImplementationOnce(() => pending)
+      .mockResolvedValue({ reviews: [secondReview], reviewCount: 1 });
+    render(<App />);
+    await screen.findByText('First review');
+    fireEvent.change(screen.getByLabelText('Maximum rating'), {
+      target: { value: '2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() =>
+      expect(targetsApi.listReviews).toHaveBeenCalledTimes(2),
+    );
+    const signal = vi.mocked(targetsApi.listReviews).mock.calls[1][2]!;
+    fireEvent.change(screen.getByRole('combobox', { name: 'Active place' }), {
+      target: { value: 'second' },
+    });
+    await screen.findByText('Second analysis review');
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByLabelText('Maximum rating')).toHaveValue('');
+    expect(
+      screen.getByText('All saved reviews · No active filters'),
+    ).toBeInTheDocument();
+    expect(targetsApi.listReviews).toHaveBeenLastCalledWith(
+      'test-token',
+      second.id,
+      expect.any(AbortSignal),
+      {},
+    );
+    await act(async () =>
+      resolve({
+        reviews: [{ ...review, reviewText: 'Stale first analysis match' }],
+        reviewCount: 1,
+      }),
+    );
+    expect(
+      screen.queryByText('Stale first analysis match'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Second analysis review')).toBeInTheDocument();
+  });
+
   it('shows saved-analysis names in the collection and opens their target', async () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'target-saved' });
@@ -257,6 +436,7 @@ describe('App', () => {
       'test-token',
       target.id,
       expect.any(AbortSignal),
+      {},
     );
     expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
       'test-token',

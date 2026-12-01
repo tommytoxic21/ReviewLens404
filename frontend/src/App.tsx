@@ -13,7 +13,11 @@ import {
   useAuth,
 } from '@clerk/clerk-react';
 import { targetsApi } from './targetsApi';
-import type { AnalysisTarget, SavedAnalysis } from './targetsApi';
+import type {
+  AnalysisTarget,
+  ReviewFilters,
+  SavedAnalysis,
+} from './targetsApi';
 import SavedPlaces from './components/SavedPlaces';
 import ReviewBrowser from './components/ReviewBrowser';
 import './App.css';
@@ -58,11 +62,11 @@ function Workspace() {
 
   // A new workspace object also means the persisted dataset was refreshed.
   const loadReviews = useCallback(
-    async (signal: AbortSignal) => {
+    async (signal: AbortSignal, filters: ReviewFilters) => {
       if (!active) throw new Error('Select an analysis to browse reviews.');
       const sessionToken = await token();
       signal.throwIfAborted();
-      return targetsApi.listReviews(sessionToken, active.id, signal);
+      return targetsApi.listReviews(sessionToken, active.id, signal, filters);
     },
     [active, token],
   );
@@ -750,15 +754,12 @@ function Workspace() {
             }
           />
 
-          {loading ? (
-            <p role="status">Loading all reviews…</p>
-          ) : (
-            <ReviewBrowser
-              key={`reviews-${active.analysisId ?? active.id}`}
-              placeName={active.name}
-              onLoadReviews={loadReviews}
-            />
-          )}
+          <ReviewBrowser
+            key={`reviews-${active.analysisId ?? active.id}`}
+            placeName={active.name}
+            onLoadReviews={loadReviews}
+            suspended={loading}
+          />
         </div>
       )}
       {!loading && !showForm && !active && (

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { targetsApi } from './targetsApi';
+import { targetsApi, type ReviewFilters } from './targetsApi';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -9,6 +9,41 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe('targetsApi', () => {
+  it.each<[ReviewFilters, string]>([
+    [{ minRating: 4 }, '?minRating=4'],
+    [{ maxRating: 2 }, '?maxRating=2'],
+    [{ startDate: '2026-01-01' }, '?startDate=2026-01-01'],
+    [{ endDate: '2026-01-31' }, '?endDate=2026-01-31'],
+    [
+      {
+        minRating: 3.5,
+        maxRating: 5,
+        startDate: '2026-01-01',
+        endDate: '2026-01-31',
+      },
+      '?minRating=3.5&maxRating=5&startDate=2026-01-01&endDate=2026-01-31',
+    ],
+    [{}, ''],
+  ])('sends only the applied filter parameters %j', async (filters, suffix) => {
+    const dataset = { reviews: [], reviewCount: 0 };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(dataset));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+    await expect(
+      targetsApi.listReviews('token', 'target/1', controller.signal, filters),
+    ).resolves.toEqual(dataset);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/analysis-targets/target%2F1/reviews${suffix}`,
+      expect.objectContaining({
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer token',
+        },
+      }),
+    );
+  });
   it('loads the complete dataset with authentication, cancellation, and no cached response', async () => {
     const dataset = {
       reviews: [

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { Review } from '../targetsApi';
 import './ReviewsList.css';
 
@@ -9,6 +9,8 @@ interface ReviewsListProps {
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
+  filtersActive?: boolean;
+  filterControls?: ReactNode;
 }
 
 type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest';
@@ -40,17 +42,19 @@ export default function ReviewsList({
   loading = false,
   error,
   onRetry,
+  filtersActive = false,
+  filterControls,
 }: ReviewsListProps) {
-  const [rating, setRating] = useState('all');
   const [sort, setSort] = useState<SortOrder>('newest');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [previousReviews, setPreviousReviews] = useState(reviews);
+  if (reviews !== previousReviews) {
+    setPreviousReviews(reviews);
+    setVisibleCount(PAGE_SIZE);
+  }
 
-  const filtered = useMemo(() => {
-    const items = reviews.filter(
-      (review) =>
-        rating === 'all' || Math.round(review.rating) === Number(rating),
-    );
-    return items.sort((left, right) => {
+  const sorted = useMemo(() => {
+    return [...reviews].sort((left, right) => {
       switch (sort) {
         case 'highest':
           return (
@@ -68,7 +72,7 @@ export default function ReviewsList({
           return reviewTimestamp(right) - reviewTimestamp(left);
       }
     });
-  }, [reviews, rating, sort]);
+  }, [reviews, sort]);
 
   return (
     <section
@@ -84,10 +88,12 @@ export default function ReviewsList({
         </div>
         {!loading && !error && (
           <span className="review-list__count">
-            {totalReviewCount} {totalReviewCount === 1 ? 'review' : 'reviews'}
+            {totalReviewCount} {filtersActive && 'matching '}
+            {totalReviewCount === 1 ? 'review' : 'reviews'}
           </span>
         )}
       </header>
+      {filterControls}
       {!loading && !error && totalReviewCount > reviews.length && (
         <p className="muted">
           Showing a preview of {reviews.length} recent reviews.
@@ -95,7 +101,9 @@ export default function ReviewsList({
       )}
 
       {loading ? (
-        <p role="status">Loading all reviews…</p>
+        <p role="status">
+          {filtersActive ? 'Loading matching reviews…' : 'Loading all reviews…'}
+        </p>
       ) : error ? (
         <div className="review-list__empty">
           <p role="alert">Could not load reviews: {error}</p>
@@ -108,33 +116,24 @@ export default function ReviewsList({
           <span className="review-list__empty-icon" aria-hidden="true">
             ☆
           </span>
-          <h3>No reviews imported yet</h3>
-          <p>
-            Use <strong>Import Reviews</strong> above to bring in reviews for
-            this place.
-          </p>
+          {filtersActive ? (
+            <>
+              <h3>No reviews match these filters</h3>
+              <p>Adjust your filters or clear them to see all saved reviews.</p>
+            </>
+          ) : (
+            <>
+              <h3>No reviews imported yet</h3>
+              <p>
+                Use <strong>Import Reviews</strong> above to bring in reviews
+                for this place.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <>
           <div className="review-list__filters">
-            <div className="review-list__field">
-              <label htmlFor="review-rating-filter">Rating</label>
-              <select
-                id="review-rating-filter"
-                value={rating}
-                onChange={(event) => {
-                  setRating(event.target.value);
-                  setVisibleCount(PAGE_SIZE);
-                }}
-              >
-                <option value="all">All ratings</option>
-                {[5, 4, 3, 2, 1].map((star) => (
-                  <option key={star} value={star}>
-                    {star} {star === 1 ? 'star' : 'stars'}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="review-list__field">
               <label htmlFor="review-sort">Sort by</label>
               <select
@@ -153,83 +152,71 @@ export default function ReviewsList({
             </div>
           </div>
           <p className="review-list__results" role="status">
-            Showing {Math.min(visibleCount, filtered.length)} of{' '}
-            {filtered.length} matching{' '}
-            {filtered.length === 1 ? 'review' : 'reviews'}
+            Showing {Math.min(visibleCount, sorted.length)} of{' '}
+            {totalReviewCount} {filtersActive && 'matching '}
+            {totalReviewCount === 1 ? 'review' : 'reviews'}
           </p>
-          {filtered.length === 0 ? (
-            <div className="review-list__empty review-list__empty--compact">
-              <h3>No reviews with this rating</h3>
-              <p>Try a different rating filter.</p>
-            </div>
-          ) : (
-            <div className="review-list__items">
-              {filtered.slice(0, visibleCount).map((review) => {
-                const shownDate = formatDate(review.reviewedAt);
-                const rounded = Math.max(
-                  0,
-                  Math.min(5, Math.round(review.rating)),
-                );
-                return (
-                  <article className="review-list__item" key={review.id}>
-                    <div className="review-list__avatar" aria-hidden="true">
-                      {(
-                        review.reviewerName?.trim().charAt(0) || 'R'
-                      ).toUpperCase()}
+          <div className="review-list__items">
+            {sorted.slice(0, visibleCount).map((review) => {
+              const shownDate = formatDate(review.reviewedAt);
+              const rounded = Math.max(
+                0,
+                Math.min(5, Math.round(review.rating)),
+              );
+              return (
+                <article className="review-list__item" key={review.id}>
+                  <div className="review-list__avatar" aria-hidden="true">
+                    {(
+                      review.reviewerName?.trim().charAt(0) || 'R'
+                    ).toUpperCase()}
+                  </div>
+                  <div className="review-list__content">
+                    <div className="review-list__byline">
+                      <strong>
+                        {review.reviewerName?.trim() ||
+                          'Reviewer name unavailable'}
+                      </strong>
+                      {shownDate &&
+                        (Number.isNaN(Date.parse(review.reviewedAt!)) ? (
+                          <span className="review-list__date">{shownDate}</span>
+                        ) : (
+                          <time dateTime={review.reviewedAt!}>{shownDate}</time>
+                        ))}
                     </div>
-                    <div className="review-list__content">
-                      <div className="review-list__byline">
-                        <strong>
-                          {review.reviewerName?.trim() ||
-                            'Reviewer name unavailable'}
-                        </strong>
-                        {shownDate &&
-                          (Number.isNaN(Date.parse(review.reviewedAt!)) ? (
-                            <span className="review-list__date">
-                              {shownDate}
-                            </span>
-                          ) : (
-                            <time dateTime={review.reviewedAt!}>
-                              {shownDate}
-                            </time>
-                          ))}
-                      </div>
-                      <div
-                        className="review-list__stars"
-                        aria-label={`${review.rating} out of 5 stars`}
-                        role="img"
+                    <div
+                      className="review-list__stars"
+                      aria-label={`${review.rating} out of 5 stars`}
+                      role="img"
+                    >
+                      <span aria-hidden="true">
+                        {'★'.repeat(rounded)}
+                        {'☆'.repeat(5 - rounded)}
+                      </span>
+                      <span
+                        className="review-list__rating-number"
+                        aria-hidden="true"
                       >
-                        <span aria-hidden="true">
-                          {'★'.repeat(rounded)}
-                          {'☆'.repeat(5 - rounded)}
-                        </span>
-                        <span
-                          className="review-list__rating-number"
-                          aria-hidden="true"
-                        >
-                          {review.rating}/5
-                        </span>
-                      </div>
-                      <p className="review-list__text">{review.reviewText}</p>
-                      {review.reviewUrl &&
-                        /^https:\/\//i.test(review.reviewUrl) && (
-                          <a
-                            className="review-list__source-link"
-                            href={review.reviewUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            View original review{' '}
-                            <span aria-hidden="true">↗</span>
-                          </a>
-                        )}
+                        {review.rating}/5
+                      </span>
                     </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-          {visibleCount < filtered.length && (
+                    <p className="review-list__text">{review.reviewText}</p>
+                    {review.reviewUrl &&
+                      /^https:\/\//i.test(review.reviewUrl) && (
+                        <a
+                          className="review-list__source-link"
+                          href={review.reviewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View original review <span aria-hidden="true">↗</span>
+                        </a>
+                      )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          {visibleCount < sorted.length && (
             <button
               className="button secondary review-list__more"
               type="button"

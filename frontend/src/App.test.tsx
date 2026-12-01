@@ -229,9 +229,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
     await waitFor(() =>
       expect(
-        screen.getByText(
-          'Could not export analysis: Q&A history unavailable',
-        ),
+        screen.getByText('Could not export analysis: Q&A history unavailable'),
       ).toBeInTheDocument(),
     );
 

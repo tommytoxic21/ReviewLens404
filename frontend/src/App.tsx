@@ -255,8 +255,7 @@ function Workspace() {
         sourceReference: active.sourceReference,
         analysisTargetId: active.id,
       };
-      const qaHistory =
-        format === 'markdown' ? await loadQaHistory() : [];
+      const qaHistory = format === 'markdown' ? await loadQaHistory() : [];
       downloadAnalysis(analysis, format, active, qaHistory);
     } catch (err) {
       setError(

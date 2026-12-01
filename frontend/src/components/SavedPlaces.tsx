@@ -31,7 +31,6 @@ function sourceLabel(reference: string): string {
   }
 }
 
-
 export default function SavedPlaces({
   analyses,
   onOpen,

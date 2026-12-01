@@ -88,7 +88,8 @@ The browser loads the complete persisted dataset independently of the saved
 analysis's workspace preview. **Show more reviews** reveals eight additional
 cards at a time until all reviews are visible. The existing rating selector
 and sorting controls operate on the full loaded dataset; choose **All ratings**
-to browse every review. No new S3-016 rating-range or date filters are added.
+to browse every review. S3-016 rating-range and date controls are not yet
+implemented in the frontend; the backend contract is documented below.
 
 Each card shows its rating and full text, plus source dates and reviewer names
 when available. Missing source dates are omitted, and missing names are labeled
@@ -120,8 +121,8 @@ ties. Source dates are returned as stored; missing dates and names are not
 replaced with persistence timestamps or placeholder names. An owned target
 with no reviews returns `200` with `{ "reviews": [], "reviewCount": 0 }`.
 
-This endpoint returns all currently persisted reviews for the target in one
-response, without the workspace's eight-review preview limit. It reads the
+Without filters, this endpoint returns all currently persisted reviews for the
+target in one response, without the workspace's eight-review preview limit. It reads the
 review table directly through the existing ownership-checked repository; it
 does not fetch from the provider or restrict results to the latest ingestion
 attempt. `reviewCount` comes from the returned dataset, not ingestion counts.
@@ -129,10 +130,70 @@ After S3-009 through S3-012 refreshes commit, a new request reflects the
 persisted changes. Larger datasets may warrant pagination in a later change.
 
 Errors follow the existing `{ "error": "message" }` convention: `401` for a
-missing or invalid session, `400` for an invalid target UUID, `404` for either
+missing or invalid session, `400` for an invalid target UUID or filter, `404` for either
 a nonexistent target or one owned by another user, and `500` for unexpected
-failures. Rating/date filters are not implemented here; S3-016 can extend the
-repository query and this route while retaining target ownership checks.
+failures.
+
+### Filter the active review dataset (S3-016 backend)
+
+The same authenticated endpoint accepts four optional query parameters:
+
+| Parameter   | Accepted value                                              | Meaning                                                                |
+| ----------- | ----------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `minRating` | Decimal number from 1 to 5, inclusive                       | Rating greater than or equal to this value                             |
+| `maxRating` | Decimal number from 1 to 5, inclusive                       | Rating less than or equal to this value                                |
+| `startDate` | Real calendar date in `YYYY-MM-DD` format (years 0001–9999) | Source review date on or after this UTC day                            |
+| `endDate`   | Real calendar date in `YYYY-MM-DD` format (years 0001–9999) | Source review date on or before this UTC day, including the entire day |
+
+```http
+GET /api/analysis-targets/:targetId/reviews?minRating=3&maxRating=5&startDate=2026-01-01&endDate=2026-01-31
+```
+
+All supplied filters combine with **AND** semantics. Any bound can be omitted;
+equal bounds are valid. Fractional ratings are supported because persisted
+ratings use a numeric 1–5 scale. Blank or repeated filter parameters, nonnumeric
+ratings, ratings outside 1–5, exponent/hex notation, malformed or impossible
+dates, timestamp query values, and inverted ranges return `400` with
+`{ "error": "message" }`. Omit a parameter to clear it; omit all four to restore
+the complete current dataset. Unrelated query parameters do not affect results
+or ownership checks.
+
+The response shape and ordering stay the same. `reviews` contains every matching
+persisted review, and `reviewCount` equals its length, independent of ingestion
+counts and preview limits. No matches returns `200` with
+`{ "reviews": [], "reviewCount": 0 }`; this is not an ingestion failure. Filtering
+reads only the selected owned AnalysisTarget's current review rows and does not
+write reviews, targets, ingestion history, or Q&A history, or call the provider.
+After a refresh commits, repeat the request to filter the updated dataset.
+
+**Source-date handling:** `reviews.review_date` is nullable text. The current
+ingestion path writes normalized ISO timestamps; the older ingestion path can
+preserve raw source strings, including relative dates. Filtering recognizes
+valid `YYYY-MM-DD` dates and ISO timestamps of the form
+`YYYY-MM-DDTHH:mm:ss[.fraction](Z|±HH:mm)`, with surrounding whitespace ignored.
+Timestamp offsets are converted to UTC before comparing calendar days. A date
+without a time represents that UTC calendar day. Missing, blank, impossible,
+relative (for example `2 weeks ago`), timezone-free timestamps, and other
+nonstandard/ambiguous dates (such as `01/02/2026`) do not match **any active date
+filter**, including a single start or end bound. They remain eligible for
+rating-only and unfiltered requests. The backend does not guess dates, substitute
+ingestion/persistence timestamps, or rewrite the stored value; `reviewedAt` is
+still returned exactly as persisted.
+
+Rating predicates are applied in the repository's target-scoped database query;
+date predicates are applied to those ordered rows using strict source-date
+parsing. This avoids unsafe SQL casts of legacy text without a schema migration.
+Like S3-015, the endpoint loads the matching dataset in one response; server-side
+pagination remains future work.
+
+For the frontend portion of S3-016, use this response as the shared dataset for
+both Review Preview and the complete review browser. Slice/incrementally reveal
+only this filtered array and display its `reviewCount`. The workspace endpoint's
+initial eight-review preview and aggregate summary remain unfiltered; do not
+combine them with applied-filter results. The remaining UI work includes pending
+versus applied selections, Apply/Cancel/Clear controls, visible active filters,
+loading/error/no-match states, target switching and refresh request coordination,
+and frontend tests. These filter parameters do not change Q&A context or history.
 
 ## Code quality and tests
 

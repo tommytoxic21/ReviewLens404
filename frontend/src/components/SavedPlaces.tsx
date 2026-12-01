@@ -93,8 +93,7 @@ function downloadAnalysis(
         '',
       ].join('\n');
   const safeName =
-    analysis.name.replace(/[<>:"/\\|?*]/g, '-').trim() ||
-    'saved-analysis';
+    analysis.name.replace(/[<>:"/\\|?*]/g, '-').trim() || 'saved-analysis';
   const blob = new Blob([content], {
     type: isCsv ? 'text/csv;charset=utf-8' : 'text/markdown;charset=utf-8',
   });

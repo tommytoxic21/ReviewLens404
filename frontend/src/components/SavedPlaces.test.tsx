@@ -157,6 +157,153 @@ describe('SavedPlaces', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('exports the selected place as CSV or Markdown', async () => {
+    const onLoadAnalysisWorkspace = vi.fn().mockResolvedValue({
+      id: 'target-joe',
+      name: "Joe's Pizza - Main Street",
+      platform: 'google_maps',
+      sourceReference: analyses[0].sourceReference,
+      ingestionStatus: 'completed',
+      ingestionError: null,
+      rejectedCount: 2,
+      reviewCount: 2,
+      averageRating: 4.1,
+      reviews: [
+        {
+          id: 'review-1',
+          reviewText: 'Food, "great"',
+          rating: 4.5,
+          reviewerName: 'Rae',
+          reviewedAt: '2026-01-02',
+          reviewUrl: 'https://maps.google.com/review/1',
+        },
+        {
+          id: 'review-2',
+          reviewText: 'Okay',
+          rating: 3,
+          reviewerName: null,
+          reviewedAt: null,
+          createdAt: '2026-01-03',
+          reviewUrl: null,
+        },
+      ],
+    });
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:export');
+    const revokeObjectURL = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+    const clickLink = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
+        onLoadAnalysisWorkspace={onLoadAnalysisWorkspace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['CSV', 'Markdown']);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'CSV' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
+    expect(onLoadAnalysisWorkspace).toHaveBeenCalledExactlyOnceWith(
+      analyses[0],
+    );
+    const csvBlob = createObjectURL.mock.calls[0][0];
+    if (!(csvBlob instanceof Blob)) {
+      throw new Error('Expected the CSV download to be a Blob');
+    }
+    expect(await csvBlob.text()).toBe(
+      [
+        '"Rating","Review text","Review date","Reviewer/display name","Source review identifier","Source URL"',
+        '"4.5","Food, ""great""","2026-01-02","Rae","review-1","https://maps.google.com/review/1"',
+        '"3","Okay","2026-01-03","Google Maps reviewer","review-2",""',
+      ].join('\r\n'),
+    );
+    expect(clickLink).toHaveBeenLastCalledWith();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:export');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
+    expect(onLoadAnalysisWorkspace).toHaveBeenCalledTimes(2);
+    const markdownBlob = createObjectURL.mock.calls[1][0];
+    if (!(markdownBlob instanceof Blob)) {
+      throw new Error('Expected the Markdown download to be a Blob');
+    }
+    const markdown = await markdownBlob.text();
+    expect(markdown).toContain("# Joe's Pizza");
+    expect(markdown).toContain('## Source information');
+    expect(markdown).toContain("- Place: Joe's Pizza - Main Street");
+    expect(markdown).toContain('- Platform: google_maps');
+    expect(markdown).toContain(`- Source URL: ${analyses[0].sourceReference}`);
+    expect(markdown).toContain('- Analysis ID: joe');
+    expect(markdown).toContain('## Ingestion summary');
+    expect(markdown).toContain('- Status: completed');
+    expect(markdown).toContain('- Reviews: 2');
+    expect(markdown).toContain('- Average rating: 4.1 / 5');
+    expect(markdown).toContain('- Rejected reviews: 2');
+    expect(markdownBlob.type).toBe('text/markdown;charset=utf-8');
+    expect(clickLink).toHaveBeenCalledTimes(2);
+    vi.restoreAllMocks();
+  });
+
+  it('reports when analysis export is unavailable', async () => {
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Analysis export is unavailable.',
+    );
+  });
+
+  it('reports analysis workspace loading failures', async () => {
+    const onLoadAnalysisWorkspace = vi
+      .fn()
+      .mockRejectedValue(new Error('Workspace unavailable.'));
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
+        onLoadAnalysisWorkspace={onLoadAnalysisWorkspace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not export analysis: Workspace unavailable.',
+    );
+  });
+
   it('prevents further actions while a place is being deleted', () => {
     const onDelete = vi.fn();
     render(
@@ -268,7 +415,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     expect(input).toHaveValue("Joe's Pizza copy");
@@ -300,7 +447,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     fireEvent.change(input, { target: { value: '   ' } });
@@ -326,7 +473,7 @@ describe('SavedPlaces', () => {
     );
 
     fireEvent.click(
-      screen.getByRole('button', { name: "Save as Joe's Pizza" }),
+      screen.getByRole('button', { name: "Save As Joe's Pizza" }),
     );
     const input = screen.getByRole('textbox', { name: 'Copy name' });
     fireEvent.change(input, { target: { value: 'a'.repeat(201) } });

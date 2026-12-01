@@ -1,23 +1,53 @@
-import { avg, count, desc, eq } from 'drizzle-orm';
+import { and, avg, count, desc, eq, gte, lte } from 'drizzle-orm';
 import type { AuthenticationContext } from '../authentication.js';
 import { requireAnalysisTargetForOwner } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
 import { reviews, type Review } from '../db/schema.js';
 import type { NormalizedReview } from './reviewNormalization.js';
+import {
+  sourceReviewCalendarDate,
+  type ReviewFilters,
+} from './reviewFilters.js';
 
 /** Load the current persisted dataset, independent of preview or ingestion limits. */
 export async function listReviewsForOwnedTarget(
   db: Database,
   authenticationContext: AuthenticationContext,
   targetId: string,
+  filters: ReviewFilters = {},
 ): Promise<Review[]> {
   await requireAnalysisTargetForOwner(db, authenticationContext, targetId);
 
-  return db
+  const dataset = await db
     .select()
     .from(reviews)
-    .where(eq(reviews.analysisTargetId, targetId))
+    .where(
+      and(
+        eq(reviews.analysisTargetId, targetId),
+        filters.minRating === undefined
+          ? undefined
+          : gte(reviews.rating, filters.minRating),
+        filters.maxRating === undefined
+          ? undefined
+          : lte(reviews.rating, filters.maxRating),
+      ),
+    )
     .orderBy(reviews.createdAt, reviews.id);
+
+  if (filters.startDate === undefined && filters.endDate === undefined) {
+    return dataset;
+  }
+
+  // reviewDate is nullable legacy text. Parse only known absolute formats in
+  // memory rather than casting arbitrary strings to PostgreSQL timestamps.
+  return dataset.filter((review) => {
+    const date = sourceReviewCalendarDate(review.reviewDate);
+    return (
+      date !== null &&
+      (filters.startDate === undefined || date >= filters.startDate) &&
+      (filters.endDate === undefined || date <= filters.endDate)
+    );
+  });
 }
 
 export async function getReviewPreviewForOwnedTarget(

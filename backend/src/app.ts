@@ -9,6 +9,7 @@ import { AnalysisTargetAccessError } from './analysisTargets/analysisTargetRepos
 import { AnalysisTargetValidationError } from './analysisTargets/analysisTargetValidation.js';
 import { IngestionError } from './ingestion/ingestionService.js';
 import { ReviewQaError } from './qa/qaService.js';
+import { ReviewFilterValidationError } from './reviews/reviewFilters.js';
 import {
   SavedAnalysisAccessError,
   SavedAnalysisValidationError,
@@ -37,6 +38,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     if (
       error instanceof AnalysisTargetAccessError ||
       error instanceof RequestValidationError ||
+      error instanceof ReviewFilterValidationError ||
       error instanceof IngestionError ||
       error instanceof ReviewQaError ||
       error instanceof SavedAnalysisAccessError ||

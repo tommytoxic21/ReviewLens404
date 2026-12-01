@@ -54,6 +54,13 @@ export interface ReviewDataset {
   reviewCount: number;
 }
 
+export interface ReviewFilters {
+  minRating?: number;
+  maxRating?: number;
+  startDate?: string;
+  endDate?: string;
+}
+
 interface ApiAnalysisTarget {
   id: string;
   entityName: string;
@@ -186,12 +193,27 @@ function queueQaWrite<T>(
 }
 
 export const targetsApi = {
-  listReviews: (token: string, targetId: string, signal?: AbortSignal) =>
-    request<ReviewDataset>(
-      `/api/analysis-targets/${encodeURIComponent(targetId)}/reviews`,
+  listReviews: (
+    token: string,
+    targetId: string,
+    signal?: AbortSignal,
+    filters: ReviewFilters = {},
+  ) => {
+    const query = new URLSearchParams();
+    for (const name of [
+      'minRating',
+      'maxRating',
+      'startDate',
+      'endDate',
+    ] as const) {
+      if (filters[name] !== undefined) query.set(name, String(filters[name]));
+    }
+    return request<ReviewDataset>(
+      `/api/analysis-targets/${encodeURIComponent(targetId)}/reviews${query.size ? `?${query}` : ''}`,
       token,
       { signal, cache: 'no-store' },
-    ),
+    );
+  },
 
   list: async (token: string) => {
     const response = await request<{ targets: ApiAnalysisTarget[] }>(

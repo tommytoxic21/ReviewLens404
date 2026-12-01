@@ -17,6 +17,7 @@ import {
   listReviewsForOwnedTarget,
 } from '../reviews/reviewRepository.js';
 import type { ReviewSource } from '../reviews/reviewSource.js';
+import { parseReviewFilters } from '../reviews/reviewFilters.js';
 import { registerReviewQaRoutes } from '../qa/qaRoutes.js';
 import type { ReviewQaModel } from '../qa/openAiReviewQa.js';
 import {
@@ -309,14 +310,16 @@ export async function registerApiRoutes(
     },
   );
 
-  app.get<{ Params: TargetParameters }>(
+  app.get<{ Params: TargetParameters; Querystring: Record<string, unknown> }>(
     '/analysis-targets/:targetId/reviews',
     async (request) => {
       const targetId = validateTargetId(request.params.targetId);
+      const filters = parseReviewFilters(request.query);
       const targetReviews = await listReviewsForOwnedTarget(
         database,
         authenticationContext(request),
         targetId,
+        filters,
       );
 
       return {

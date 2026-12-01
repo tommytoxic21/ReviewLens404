@@ -86,9 +86,10 @@ backend.
 Open a saved analysis from **My Places**, then scroll to **Customer Reviews**.
 The browser loads the complete persisted dataset independently of the saved
 analysis's workspace preview. **Show more reviews** reveals eight additional
-cards at a time until all reviews are visible. The existing rating selector
-and sorting controls operate on the full loaded dataset; choose **All ratings**
-to browse every review. No new S3-016 rating-range or date filters are added.
+cards at a time until all reviews are visible. Sorting operates on the full
+loaded dataset. S3-016 adds rating-range and date filters, with a shared matching
+dataset for the initial eight-card preview and the complete review browser.
+Use **Clear Filters** to return to all saved reviews.
 
 Each card shows its rating and full text, plus source dates and reviewer names
 when available. Missing source dates are omitted, and missing names are labeled
@@ -120,8 +121,8 @@ ties. Source dates are returned as stored; missing dates and names are not
 replaced with persistence timestamps or placeholder names. An owned target
 with no reviews returns `200` with `{ "reviews": [], "reviewCount": 0 }`.
 
-This endpoint returns all currently persisted reviews for the target in one
-response, without the workspace's eight-review preview limit. It reads the
+Without filters, this endpoint returns all currently persisted reviews for the
+target in one response, without the workspace's eight-review preview limit. It reads the
 review table directly through the existing ownership-checked repository; it
 does not fetch from the provider or restrict results to the latest ingestion
 attempt. `reviewCount` comes from the returned dataset, not ingestion counts.
@@ -129,10 +130,136 @@ After S3-009 through S3-012 refreshes commit, a new request reflects the
 persisted changes. Larger datasets may warrant pagination in a later change.
 
 Errors follow the existing `{ "error": "message" }` convention: `401` for a
-missing or invalid session, `400` for an invalid target UUID, `404` for either
+missing or invalid session, `400` for an invalid target UUID or filter, `404` for either
 a nonexistent target or one owned by another user, and `500` for unexpected
-failures. Rating/date filters are not implemented here; S3-016 can extend the
-repository query and this route while retaining target ownership checks.
+failures.
+
+### Filter the active review dataset (S3-016)
+
+In **Customer Reviews**, enter any combination of **Minimum rating**, **Maximum
+rating**, **Start date**, and **End date**. The range controls replace the former
+single-rating selector; use equal minimum and maximum ratings to select one
+rating. Ratings may include decimals, and blank fields mean no bound.
+
+- Editing fields creates pending selections and does not change results or make
+  a request. **Unapplied changes** identifies pending edits.
+- **Apply** validates the selections, activates them, and loads matching reviews.
+  Invalid ratings, invalid dates, and reversed ranges cannot be submitted.
+- **Cancel** restores the applied selections without making a request or changing
+  results. **Clear Filters** clears both pending and applied selections and
+  requests the complete current dataset.
+- The active-filter summary describes the applied bounds, and the review badge
+  displays the matching count. No matches has a dedicated message, separate from
+  an empty imported dataset, loading, and errors.
+- The initial eight-card preview and **Show more reviews** use the same filtered
+  response. Sorting applies to all matches; applying, clearing, refreshing, or
+  changing sort resets incremental display to eight cards. Sorting is retained
+  when filters change.
+- **Retry loading reviews** retries the applied bounds even if pending fields
+  have changed. A new request cancels the previous request, and late successes or
+  errors cannot replace current results.
+- Switching analyses resets filters. Refreshing the current analysis after an
+  import preserves applied filters and retrieves the updated matching dataset.
+  Filters are local to the open dashboard and reset on a full page reload.
+
+The dashboard's imported-review totals and average rating still describe the
+whole persisted dataset. Review filters affect review browsing only, leaving
+AI Q&A, Q&A history, ingestion history, and existing exports unchanged.
+
+The same authenticated endpoint accepts four optional query parameters:
+
+| Parameter   | Accepted value                                              | Meaning                                                                |
+| ----------- | ----------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `minRating` | Decimal number from 1 to 5, inclusive                       | Rating greater than or equal to this value                             |
+| `maxRating` | Decimal number from 1 to 5, inclusive                       | Rating less than or equal to this value                                |
+| `startDate` | Real calendar date in `YYYY-MM-DD` format (years 0001–9999) | Source review date on or after this UTC day                            |
+| `endDate`   | Real calendar date in `YYYY-MM-DD` format (years 0001–9999) | Source review date on or before this UTC day, including the entire day |
+
+```http
+GET /api/analysis-targets/:targetId/reviews?minRating=3&maxRating=5&startDate=2026-01-01&endDate=2026-01-31
+```
+
+All supplied filters combine with **AND** semantics. Any bound can be omitted;
+equal bounds are valid. Fractional ratings are supported because persisted
+ratings use a numeric 1–5 scale. Blank or repeated filter parameters, nonnumeric
+ratings, ratings outside 1–5, exponent/hex notation, malformed or impossible
+dates, timestamp query values, and inverted ranges return `400` with
+`{ "error": "message" }`. Omit a parameter to clear it; omit all four to restore
+the complete current dataset. Unrelated query parameters do not affect results
+or ownership checks.
+
+The response shape and ordering stay the same. `reviews` contains every matching
+persisted review, and `reviewCount` equals its length, independent of ingestion
+counts and preview limits. No matches returns `200` with
+`{ "reviews": [], "reviewCount": 0 }`; this is not an ingestion failure. Filtering
+reads only the selected owned AnalysisTarget's current review rows and does not
+write reviews, targets, ingestion history, or Q&A history, or call the provider.
+After a refresh commits, repeat the request to filter the updated dataset.
+
+**Source-date handling:** `reviews.review_date` is nullable text. The current
+ingestion path writes normalized ISO timestamps; the older ingestion path can
+preserve raw source strings, including relative dates. Filtering recognizes
+valid `YYYY-MM-DD` dates and ISO timestamps of the form
+`YYYY-MM-DDTHH:mm:ss[.fraction](Z|±HH:mm)`, with surrounding whitespace ignored.
+Timestamp offsets are converted to UTC before comparing calendar days. A date
+without a time represents that UTC calendar day. Missing, blank, impossible,
+relative (for example `2 weeks ago`), timezone-free timestamps, and other
+nonstandard/ambiguous dates (such as `01/02/2026`) do not match **any active date
+filter**, including a single start or end bound. They remain eligible for
+rating-only and unfiltered requests. The backend does not guess dates, substitute
+ingestion/persistence timestamps, or rewrite the stored value; `reviewedAt` is
+still returned exactly as persisted.
+
+Rating predicates are applied in the repository's target-scoped database query;
+date predicates are applied to those ordered rows using strict source-date
+parsing. This avoids unsafe SQL casts of legacy text without a schema migration.
+Like S3-015, the endpoint loads the matching dataset in one response; server-side
+pagination remains future work.
+
+`ReviewBrowser` owns the applied filters and the current request. It supplies
+the endpoint response to `ReviewsList`, which sorts and incrementally reveals
+that one dataset. The workspace endpoint's initial preview is not used as a
+fallback for filtered results. `targetsApi.listReviews` accepts optional filters
+as its fourth argument, preserving the existing token, target ID, and abort
+signal arguments.
+
+#### S3-016 verification and manual checks
+
+The backend review-route integration suite covers all nine issue scenarios:
+minimum rating, maximum rating, combined ratings, inclusive dates, combined
+rating/date filters, clearing, zero results, target scoping, and cross-user
+denial. It also checks validation, source dates, ordering, fresh persisted data,
+and non-mutation of reviews, targets, ingestion attempts, and Q&A history.
+Frontend API, validation, browser, list, and App tests cover pending edits,
+Apply/Cancel/Clear, parameter serialization, matching counts, no-match messages,
+validation, sorting, incremental display, cancellation, retry, late responses,
+analysis switching, and filter preservation after successful or failed imports.
+
+To check the UI manually, run the backend and frontend development servers,
+sign in, and open an analysis with persisted reviews (ideally more than eight,
+with varied ratings and source dates):
+
+1. Edit all four fields. Confirm cards/counts remain unchanged until **Apply**.
+   Apply a known range and confirm the active summary, count, and visible cards.
+2. Change the fields again and choose **Cancel**. Confirm the previously applied
+   selections and results remain. Choose **Clear Filters** and confirm the full
+   current dataset returns.
+3. Try minimum rating `6`, minimum `5` / maximum `2`, and a start date after the
+   end date. Confirm validation blocks the request and preserves current cards.
+4. Apply equal date bounds containing a known review. Check both boundaries and
+   confirm reviews without usable source dates are excluded. Try a range with
+   no matches and confirm it does not show an ingestion failure.
+5. Apply a range with more than eight matches. Check sorting and **Show more
+   reviews** against the matching count, then change filters and confirm the
+   display resets to eight cards.
+6. With network throttling, apply two different filters quickly, or clear while
+   loading. Confirm only the newest results appear. Simulate a failed review
+   request and retry; pending edits must not alter the retried bounds.
+7. Switch analyses during loading. Confirm old cards never appear in the new
+   analysis and fields reset. Import reviews in the current analysis and confirm
+   applied filters remain while matching results refresh.
+8. Confirm Q&A/history and existing exports still use their existing behavior,
+   including when review filters have no matches.
 
 ## Code quality and tests
 

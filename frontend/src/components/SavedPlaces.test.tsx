@@ -188,6 +188,28 @@ describe('SavedPlaces', () => {
         },
       ],
     });
+    const onLoadQaHistory = vi.fn().mockResolvedValue([
+      {
+        id: 'qa-1',
+        analysisTargetId: 'target-joe',
+        question: 'What do customers love?',
+        response: {
+          status: 'answered',
+          answer: 'Customers praise the food.',
+          reviewsUsed: 1,
+          totalReviews: 2,
+          evidence: [
+            {
+              id: 'review-1',
+              rating: 4.5,
+              text: 'Food, "great"',
+              reviewedAt: '2026-01-02',
+            },
+          ],
+        },
+        createdAt: '2026-01-04T10:00:00.000Z',
+      },
+    ]);
     const createObjectURL = vi
       .spyOn(URL, 'createObjectURL')
       .mockReturnValue('blob:export');
@@ -206,6 +228,7 @@ describe('SavedPlaces', () => {
         onRename={vi.fn().mockResolvedValue(true)}
         onSaveAs={vi.fn().mockResolvedValue(true)}
         onLoadAnalysisWorkspace={onLoadAnalysisWorkspace}
+        onLoadQaHistory={onLoadQaHistory}
       />,
     );
 
@@ -220,6 +243,7 @@ describe('SavedPlaces', () => {
     expect(onLoadAnalysisWorkspace).toHaveBeenCalledExactlyOnceWith(
       analyses[0],
     );
+    expect(onLoadQaHistory).not.toHaveBeenCalled();
     const csvBlob = createObjectURL.mock.calls[0][0];
     if (!(csvBlob instanceof Blob)) {
       throw new Error('Expected the CSV download to be a Blob');
@@ -239,6 +263,7 @@ describe('SavedPlaces', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
     expect(onLoadAnalysisWorkspace).toHaveBeenCalledTimes(2);
+    expect(onLoadQaHistory).toHaveBeenCalledExactlyOnceWith(analyses[0]);
     const markdownBlob = createObjectURL.mock.calls[1][0];
     if (!(markdownBlob instanceof Blob)) {
       throw new Error('Expected the Markdown download to be a Blob');
@@ -255,6 +280,13 @@ describe('SavedPlaces', () => {
     expect(markdown).toContain('- Reviews: 2');
     expect(markdown).toContain('- Average rating: 4.1 / 5');
     expect(markdown).toContain('- Rejected reviews: 2');
+    expect(markdown).toContain('## Q&A history');
+    expect(markdown).toContain('### What do customers love?');
+    expect(markdown).toContain('Customers praise the food.');
+    expect(markdown).toContain('- Evidence reviews used: 1 of 2');
+    expect(markdown).toContain(
+      '- Review review-1 (4.5/5, 2026-01-02): Food, "great"',
+    );
     expect(markdownBlob.type).toBe('text/markdown;charset=utf-8');
     expect(clickLink).toHaveBeenCalledTimes(2);
     vi.restoreAllMocks();

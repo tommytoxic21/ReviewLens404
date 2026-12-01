@@ -326,6 +326,115 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/analyses/analysis-saved');
   });
 
+  it('exports CSV and Markdown from the review dashboard', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-dashboard');
+    const target = makeTarget({
+      id: 'target-dashboard',
+      name: 'Dashboard place',
+      reviewCount: 1,
+      averageRating: 5,
+      ingestionStatus: 'succeeded',
+      reviews: [
+        {
+          id: 'dashboard-review',
+          reviewText: 'Excellent service',
+          rating: 5,
+          reviewerName: 'Taylor',
+          reviewedAt: '2026-12-01',
+          reviewUrl: 'https://maps.google.com/review/dashboard',
+        },
+      ],
+      analysisId: 'analysis-dashboard',
+      analysisName: 'Dashboard analysis',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target, 'Dashboard analysis'),
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    vi.mocked(targetsApi.listQaHistory).mockResolvedValue([
+      makeQaHistoryEntry(target.id, 'Customers are happy.'),
+    ]);
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:dashboard-export');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      () => undefined,
+    );
+
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Dashboard analysis' });
+    vi.mocked(targetsApi.listQaHistory).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent),
+    ).toEqual(['CSV', 'Markdown']);
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'CSV' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
+    expect(targetsApi.listQaHistory).not.toHaveBeenCalled();
+    const csvBlob = createObjectURL.mock.calls[0][0];
+    if (!(csvBlob instanceof Blob)) {
+      throw new Error('Expected the CSV download to be a Blob');
+    }
+    expect(await csvBlob.text()).toContain('"dashboard-review"');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
+    expect(targetsApi.listQaHistory).toHaveBeenCalledWith(
+      'test-token',
+      target.id,
+    );
+  });
+
+  it('reports review dashboard export failures', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-export-error');
+    const target = makeTarget({
+      id: 'target-export-error',
+      name: 'Export error place',
+      analysisId: 'analysis-export-error',
+      analysisName: 'Export error analysis',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target, 'Export error analysis'),
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    vi.mocked(targetsApi.listQaHistory).mockResolvedValue([]);
+
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Export error analysis' });
+    vi.mocked(targetsApi.listQaHistory).mockReset();
+    vi.mocked(targetsApi.listQaHistory).mockRejectedValueOnce(
+      new Error('Q&A history unavailable'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('Could not export analysis: Q&A history unavailable'),
+      ).toBeInTheDocument(),
+    );
+
+    vi.mocked(targetsApi.listQaHistory).mockRejectedValueOnce(
+      'Unexpected export failure',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('Could not export analysis.'),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it('loads the analysis workspace when exporting Markdown from the collection', async () => {
     authState.signedIn = true;
     const target = makeTarget({
@@ -341,6 +450,28 @@ describe('App', () => {
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
     vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    vi.mocked(targetsApi.listQaHistory).mockResolvedValue([
+      {
+        id: 'qa-export',
+        analysisTargetId: target.id,
+        question: 'How is the service?',
+        response: {
+          status: 'answered',
+          answer: 'Customers praise the service.',
+          reviewsUsed: 1,
+          totalReviews: 1,
+          evidence: [
+            {
+              id: 'review-evidence',
+              rating: 5,
+              text: 'Friendly and quick.',
+              reviewedAt: '2026-11-30',
+            },
+          ],
+        },
+        createdAt: '2026-11-30T12:00:00Z',
+      },
+    ]);
     const createObjectURL = vi
       .spyOn(URL, 'createObjectURL')
       .mockReturnValue('blob:markdown-export');
@@ -361,6 +492,10 @@ describe('App', () => {
         'test-token',
         analysis.id,
       );
+      expect(targetsApi.listQaHistory).toHaveBeenCalledWith(
+        'test-token',
+        target.id,
+      );
       expect(createObjectURL).toHaveBeenCalledOnce();
     });
     const exportedFile = createObjectURL.mock.calls[0][0];
@@ -372,6 +507,11 @@ describe('App', () => {
     expect(markdown).toContain('- Place: Exported place');
     expect(markdown).toContain('- Reviews: 3');
     expect(markdown).toContain('- Average rating: 4.7 / 5');
+    expect(markdown).toContain('### How is the service?');
+    expect(markdown).toContain('Customers praise the service.');
+    expect(markdown).toContain(
+      '- Review review-evidence (5/5, 2026-11-30): Friendly and quick.',
+    );
   });
 
   it('loads all reviews independently of the saved analysis preview when opening its URL', async () => {

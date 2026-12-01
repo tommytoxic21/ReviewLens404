@@ -7,6 +7,12 @@ export interface QaHistoryEntry {
     answer: string;
     reviewsUsed: number;
     totalReviews: number;
+    evidence?: {
+      id: string;
+      rating: number;
+      text: string;
+      reviewedAt: string | null;
+    }[];
   };
   createdAt: string;
 }

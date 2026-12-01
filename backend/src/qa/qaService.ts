@@ -40,6 +40,7 @@ export async function answerQuestionForTarget(
     ...answer,
     reviewsUsed: context.reviews.length,
     totalReviews: context.totalReviewCount,
+    evidence: context.reviews,
   };
 
   await saveQaHistoryForOwnedTarget(

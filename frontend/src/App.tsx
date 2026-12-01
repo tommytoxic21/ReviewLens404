@@ -19,6 +19,8 @@ import type {
   SavedAnalysis,
 } from './targetsApi';
 import SavedPlaces from './components/SavedPlaces';
+import { downloadAnalysis } from './analysisExport';
+import type { ExportFormat } from './analysisExport';
 import ReviewBrowser from './components/ReviewBrowser';
 import './App.css';
 import ReviewQA from './components/ReviewQA';
@@ -37,6 +39,8 @@ function Workspace() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [dashboardExportOpen, setDashboardExportOpen] = useState(false);
+  const [dashboardExporting, setDashboardExporting] = useState(false);
   const targetRequestId = useRef(0);
   const activeRef = useRef(active);
   useLayoutEffect(() => {
@@ -230,6 +234,7 @@ function Workspace() {
     );
     setNotice('');
     setShowForm(false);
+    setDashboardExportOpen(false);
     if (id) void openTarget(id);
     else {
       ++targetRequestId.current;
@@ -248,7 +253,34 @@ function Workspace() {
     );
     setNotice('');
     setShowForm(false);
+    setDashboardExportOpen(false);
     void openAnalysis(analysisId, previousPath);
+  };
+
+  const exportDashboard = async (format: ExportFormat) => {
+    if (!active || dashboardExporting) return;
+
+    setDashboardExportOpen(false);
+    setDashboardExporting(true);
+    setError('');
+    try {
+      const analysis: SavedAnalysis = {
+        id: active.analysisId ?? active.id,
+        name: active.analysisName ?? active.name,
+        sourceReference: active.sourceReference,
+        analysisTargetId: active.id,
+      };
+      const qaHistory = format === 'markdown' ? await loadQaHistory() : [];
+      downloadAnalysis(analysis, format, active, qaHistory);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Could not export analysis: ${err.message}`
+          : 'Could not export analysis.',
+      );
+    } finally {
+      setDashboardExporting(false);
+    }
   };
 
   const create = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -564,6 +596,42 @@ function Workspace() {
                   </select>
                 </label>
               )}
+              <div className="dashboard-export">
+                <button
+                  type="button"
+                  className="button secondary"
+                  aria-haspopup="menu"
+                  aria-expanded={dashboardExportOpen}
+                  onClick={() => setDashboardExportOpen((open) => !open)}
+                  disabled={dashboardExporting || processing}
+                >
+                  {dashboardExporting ? 'Exporting…' : 'Export'}
+                </button>
+                {dashboardExportOpen && (
+                  <div
+                    className="dashboard-export__menu"
+                    role="menu"
+                    aria-label="Export review dashboard"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void exportDashboard('csv')}
+                      disabled={dashboardExporting}
+                    >
+                      CSV
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void exportDashboard('markdown')}
+                      disabled={dashboardExporting}
+                    >
+                      Markdown
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 className="button primary"
@@ -777,6 +845,9 @@ function Workspace() {
           onSaveAs={saveAsAnalysis}
           onLoadAnalysisWorkspace={async (analysis) =>
             targetsApi.getAnalysis(await token(), analysis.id)
+          }
+          onLoadQaHistory={async (analysis) =>
+            targetsApi.listQaHistory(await token(), analysis.analysisTargetId)
           }
           deletingId={deletingId}
         />

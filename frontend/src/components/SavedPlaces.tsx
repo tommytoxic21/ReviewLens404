@@ -1,8 +1,12 @@
 import { useState } from 'react';
-import type { AnalysisTarget, SavedAnalysis } from '../targetsApi';
+import type {
+  AnalysisTarget,
+  QaHistoryEntry,
+  SavedAnalysis,
+} from '../targetsApi';
+import { downloadAnalysis } from '../analysisExport';
+import type { ExportFormat } from '../analysisExport';
 import './SavedPlaces.css';
-
-type ExportFormat = 'csv' | 'markdown';
 
 interface SavedPlacesProps {
   analyses: SavedAnalysis[];
@@ -14,6 +18,7 @@ interface SavedPlacesProps {
   onLoadAnalysisWorkspace?: (
     analysis: SavedAnalysis,
   ) => Promise<AnalysisTarget>;
+  onLoadQaHistory?: (analysis: SavedAnalysis) => Promise<QaHistoryEntry[]>;
   deletingId?: string | null;
 }
 
@@ -26,85 +31,6 @@ function sourceLabel(reference: string): string {
   }
 }
 
-function csvValue(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
-}
-
-function markdownValue(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
-}
-
-function downloadAnalysis(
-  analysis: SavedAnalysis,
-  format: ExportFormat,
-  workspace: AnalysisTarget,
-): void {
-  const isCsv = format === 'csv';
-  const reviews = workspace.reviews ?? [];
-  const content = isCsv
-    ? [
-        [
-          'Rating',
-          'Review text',
-          'Review date',
-          'Reviewer/display name',
-          'Source review identifier',
-          'Source URL',
-        ]
-          .map(csvValue)
-          .join(','),
-        ...reviews.map((review) =>
-          [
-            String(review.rating),
-            review.reviewText,
-            review.reviewedAt ?? review.createdAt ?? '',
-            review.reviewerName?.trim() || 'Google Maps reviewer',
-            review.id ?? '',
-            review.reviewUrl ?? '',
-          ]
-            .map(csvValue)
-            .join(','),
-        ),
-      ].join('\r\n')
-    : [
-        `# ${markdownValue(analysis.name)}`,
-        '',
-        '## Source information',
-        '',
-        `- Place: ${markdownValue(workspace.name)}`,
-        `- Platform: ${markdownValue(workspace.platform)}`,
-        `- Source URL: ${markdownValue(analysis.sourceReference)}`,
-        `- Analysis ID: ${markdownValue(analysis.id)}`,
-        `- Target ID: ${markdownValue(analysis.analysisTargetId)}`,
-        '',
-        '## Ingestion summary',
-        '',
-        `- Status: ${markdownValue(workspace.ingestionStatus ?? 'Not started')}`,
-        `- Reviews: ${workspace.reviewCount ?? reviews.length}`,
-        `- Average rating: ${
-          workspace.averageRating == null
-            ? 'Not available'
-            : `${workspace.averageRating.toFixed(1)} / 5`
-        }`,
-        `- Rejected reviews: ${workspace.rejectedCount ?? 0}`,
-        ...(workspace.ingestionError
-          ? [`- Ingestion error: ${markdownValue(workspace.ingestionError)}`]
-          : []),
-        '',
-      ].join('\n');
-  const safeName =
-    analysis.name.replace(/[<>:"/\\|?*]/g, '-').trim() || 'saved-analysis';
-  const blob = new Blob([content], {
-    type: isCsv ? 'text/csv;charset=utf-8' : 'text/markdown;charset=utf-8',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${safeName}${isCsv ? '-reviews-' : '-analysis-'}${new Date().toISOString().replace(/[:.]/g, '-')}${isCsv ? '.csv' : '.md'}`;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export default function SavedPlaces({
   analyses,
   onOpen,
@@ -113,6 +39,7 @@ export default function SavedPlaces({
   onRename,
   onSaveAs,
   onLoadAnalysisWorkspace,
+  onLoadQaHistory,
   deletingId = null,
 }: SavedPlacesProps) {
   const [query, setQuery] = useState('');
@@ -148,7 +75,11 @@ export default function SavedPlaces({
     setExportingId(analysis.id);
     try {
       const workspace = await onLoadAnalysisWorkspace(analysis);
-      downloadAnalysis(analysis, format, workspace);
+      const qaHistory =
+        format === 'markdown' && onLoadQaHistory
+          ? await onLoadQaHistory(analysis)
+          : [];
+      downloadAnalysis(analysis, format, workspace, qaHistory);
     } catch (error) {
       setExportError(
         error instanceof Error

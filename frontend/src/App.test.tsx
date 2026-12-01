@@ -201,6 +201,52 @@ describe('App', () => {
     );
   });
 
+  it('reports review dashboard export failures', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/analysis-export-error');
+    const target = makeTarget({
+      id: 'target-export-error',
+      name: 'Export error place',
+      analysisId: 'analysis-export-error',
+      analysisName: 'Export error analysis',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
+      makeSavedAnalysis(target, 'Export error analysis'),
+    ]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    vi.mocked(targetsApi.listQaHistory).mockResolvedValue([]);
+
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Export error analysis' });
+    vi.mocked(targetsApi.listQaHistory).mockReset();
+    vi.mocked(targetsApi.listQaHistory).mockRejectedValueOnce(
+      new Error('Q&A history unavailable'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'Could not export analysis: Q&A history unavailable',
+        ),
+      ).toBeInTheDocument(),
+    );
+
+    vi.mocked(targetsApi.listQaHistory).mockRejectedValueOnce(
+      'Unexpected export failure',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('Could not export analysis.'),
+      ).toBeInTheDocument(),
+    );
+  });
+
   it('loads the analysis workspace when exporting Markdown from the collection', async () => {
     authState.signedIn = true;
     const target = makeTarget({

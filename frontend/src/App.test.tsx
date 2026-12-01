@@ -457,7 +457,7 @@ describe('App', () => {
 
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Save as Source analysis',
+        name: 'Save As Source analysis',
       }),
     );
     fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
@@ -495,7 +495,7 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Save as Copy error source' }),
+      await screen.findByRole('button', { name: 'Save As Copy error source' }),
     );
     fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
       target: { value: 'Error copy' },
@@ -525,7 +525,7 @@ describe('App', () => {
     render(<App />);
 
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Save as Source to keep' }),
+      await screen.findByRole('button', { name: 'Save As Source to keep' }),
     );
     fireEvent.change(screen.getByRole('textbox', { name: 'Copy name' }), {
       target: { value: 'Copy to remove' },

@@ -1,5 +1,5 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 import * as schema from './schema.js';
 
 export type Database = NodePgDatabase<typeof schema>;
@@ -16,7 +16,28 @@ export function createDatabaseConnection(
     throw new Error('DATABASE_URL is required to connect to PostgreSQL.');
   }
 
-  const pool = new Pool({ connectionString });
+  const config: PoolConfig = { connectionString };
+  const ca = process.env.SUPABASE_CA_CERT;
+
+  if (ca) {
+    const url = new URL(connectionString);
+    // node-postgres URL SSL options would replace the explicit CA configuration.
+    for (const parameter of [
+      'ssl',
+      'sslmode',
+      'sslcert',
+      'sslkey',
+      'sslrootcert',
+      'sslnegotiation',
+      'uselibpqcompat',
+    ]) {
+      url.searchParams.delete(parameter);
+    }
+    config.connectionString = url.toString();
+    config.ssl = { ca, rejectUnauthorized: true };
+  }
+
+  const pool = new Pool(config);
 
   return {
     db: drizzle(pool, { schema }),

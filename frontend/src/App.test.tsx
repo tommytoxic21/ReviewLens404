@@ -115,6 +115,53 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/analyses/analysis-saved');
   });
 
+  it('loads the analysis workspace when exporting Markdown from the collection', async () => {
+    authState.signedIn = true;
+    const target = makeTarget({
+      id: 'target-markdown-export',
+      name: 'Exported place',
+      ingestionStatus: 'succeeded',
+      reviewCount: 3,
+      averageRating: 4.7,
+      rejectedCount: 1,
+    });
+    const analysis = makeSavedAnalysis(target, 'Markdown analysis');
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:markdown-export');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      () => undefined,
+    );
+
+    render(<App />);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Export Markdown analysis' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+
+    await waitFor(() => {
+      expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
+        'test-token',
+        analysis.id,
+      );
+      expect(createObjectURL).toHaveBeenCalledOnce();
+    });
+    const exportedFile = createObjectURL.mock.calls[0][0];
+    if (!(exportedFile instanceof Blob)) {
+      throw new Error('Expected the Markdown export to be a Blob');
+    }
+    const markdown = await exportedFile.text();
+    expect(markdown).toContain('# Markdown analysis');
+    expect(markdown).toContain('- Place: Exported place');
+    expect(markdown).toContain('- Reviews: 3');
+    expect(markdown).toContain('- Average rating: 4.7 / 5');
+  });
+
   it('restores a saved analysis directly from its URL with its persisted preview and summary', async () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/analyses/analysis-reload');

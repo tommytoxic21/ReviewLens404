@@ -260,6 +260,50 @@ describe('SavedPlaces', () => {
     vi.restoreAllMocks();
   });
 
+  it('reports when analysis export is unavailable', async () => {
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Analysis export is unavailable.',
+    );
+  });
+
+  it('reports analysis workspace loading failures', async () => {
+    const onLoadAnalysisWorkspace = vi
+      .fn()
+      .mockRejectedValue(new Error('Workspace unavailable.'));
+    render(
+      <SavedPlaces
+        analyses={analyses}
+        onOpen={vi.fn()}
+        onAdd={vi.fn()}
+        onDelete={vi.fn()}
+        onRename={vi.fn().mockResolvedValue(true)}
+        onSaveAs={vi.fn().mockResolvedValue(true)}
+        onLoadAnalysisWorkspace={onLoadAnalysisWorkspace}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: "Export Joe's Pizza" }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not export analysis: Workspace unavailable.',
+    );
+  });
+
   it('prevents further actions while a place is being deleted', () => {
     const onDelete = vi.fn();
     render(

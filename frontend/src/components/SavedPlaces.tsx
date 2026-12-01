@@ -17,6 +17,7 @@ interface SavedPlacesProps {
   onSaveAs: (analysis: SavedAnalysis, name: string) => Promise<boolean>;
   onLoadAnalysisWorkspace?: (
     analysis: SavedAnalysis,
+    format: ExportFormat,
   ) => Promise<AnalysisTarget>;
   onLoadQaHistory?: (analysis: SavedAnalysis) => Promise<QaHistoryEntry[]>;
   deletingId?: string | null;
@@ -74,7 +75,7 @@ export default function SavedPlaces({
 
     setExportingId(analysis.id);
     try {
-      const workspace = await onLoadAnalysisWorkspace(analysis);
+      const workspace = await onLoadAnalysisWorkspace(analysis, format);
       const qaHistory =
         format === 'markdown' && onLoadQaHistory
           ? await onLoadQaHistory(analysis)

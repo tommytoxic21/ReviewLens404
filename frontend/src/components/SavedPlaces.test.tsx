@@ -171,6 +171,7 @@ describe('SavedPlaces', () => {
       reviews: [
         {
           id: 'review-1',
+          sourceReviewId: 'provider-review-1',
           reviewText: 'Food, "great"',
           rating: 4.5,
           reviewerName: 'Rae',
@@ -179,6 +180,7 @@ describe('SavedPlaces', () => {
         },
         {
           id: 'review-2',
+          sourceReviewId: 'fingerprint:local-deduplication-key',
           reviewText: 'Okay',
           rating: 3,
           reviewerName: null,
@@ -242,6 +244,7 @@ describe('SavedPlaces', () => {
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
     expect(onLoadAnalysisWorkspace).toHaveBeenCalledExactlyOnceWith(
       analyses[0],
+      'csv',
     );
     expect(onLoadQaHistory).not.toHaveBeenCalled();
     const csvBlob = createObjectURL.mock.calls[0][0];
@@ -251,8 +254,8 @@ describe('SavedPlaces', () => {
     expect(await csvBlob.text()).toBe(
       [
         '"Rating","Review text","Review date","Reviewer/display name","Source review identifier","Source URL"',
-        '"4.5","Food, ""great""","2026-01-02","Rae","review-1","https://maps.google.com/review/1"',
-        '"3","Okay","2026-01-03","Google Maps reviewer","review-2",""',
+        '"4.5","Food, ""great""","2026-01-02","Rae","provider-review-1","https://maps.google.com/review/1"',
+        '"3","Okay","","","",""',
       ].join('\r\n'),
     );
     expect(clickLink).toHaveBeenLastCalledWith();
@@ -263,6 +266,10 @@ describe('SavedPlaces', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
     expect(onLoadAnalysisWorkspace).toHaveBeenCalledTimes(2);
+    expect(onLoadAnalysisWorkspace).toHaveBeenLastCalledWith(
+      analyses[0],
+      'markdown',
+    );
     expect(onLoadQaHistory).toHaveBeenCalledExactlyOnceWith(analyses[0]);
     const markdownBlob = createObjectURL.mock.calls[1][0];
     if (!(markdownBlob instanceof Blob)) {

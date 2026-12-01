@@ -403,25 +403,26 @@ describe('App', () => {
   it('exports CSV and Markdown from the review dashboard', async () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/analyses/analysis-dashboard');
+    const reviews = Array.from({ length: 20 }, (_, index) => ({
+      id: `internal-review-${index + 1}`,
+      sourceReviewId: index === 19 ? null : `provider-review-${index + 1}`,
+      reviewText: `Excellent service ${index + 1}`,
+      rating: 5,
+      reviewerName: 'Taylor',
+      reviewedAt: '2026-12-01',
+      reviewUrl: 'https://maps.google.com/review/dashboard',
+    }));
     const target = makeTarget({
       id: 'target-dashboard',
       name: 'Dashboard place',
-      reviewCount: 1,
+      reviewCount: 20,
       averageRating: 5,
       ingestionStatus: 'succeeded',
-      reviews: [
-        {
-          id: 'dashboard-review',
-          reviewText: 'Excellent service',
-          rating: 5,
-          reviewerName: 'Taylor',
-          reviewedAt: '2026-12-01',
-          reviewUrl: 'https://maps.google.com/review/dashboard',
-        },
-      ],
+      reviews: reviews.slice(0, 8),
       analysisId: 'analysis-dashboard',
       analysisName: 'Dashboard analysis',
     });
+    mockReviewDatasets({ ...target, reviews });
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target, 'Dashboard analysis'),
@@ -441,6 +442,8 @@ describe('App', () => {
     render(<App />);
 
     await screen.findByRole('heading', { name: 'Dashboard analysis' });
+    await screen.findByText('Excellent service 1');
+    vi.mocked(targetsApi.listReviews).mockClear();
     vi.mocked(targetsApi.listQaHistory).mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(
@@ -454,7 +457,15 @@ describe('App', () => {
     if (!(csvBlob instanceof Blob)) {
       throw new Error('Expected the CSV download to be a Blob');
     }
-    expect(await csvBlob.text()).toContain('"dashboard-review"');
+    const csv = await csvBlob.text();
+    expect(csv.split('\r\n')).toHaveLength(21);
+    expect(csv).toContain('"Excellent service 20"');
+    expect(csv).toContain('"provider-review-1"');
+    expect(csv).not.toContain('internal-review-');
+    expect(targetsApi.listReviews).toHaveBeenCalledExactlyOnceWith(
+      'test-token',
+      target.id,
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Export' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Markdown' }));
@@ -463,6 +474,7 @@ describe('App', () => {
       'test-token',
       target.id,
     );
+    expect(targetsApi.listReviews).toHaveBeenCalledTimes(1);
   });
 
   it('reports review dashboard export failures', async () => {
@@ -509,20 +521,39 @@ describe('App', () => {
         screen.getByText('Could not export analysis.'),
       ).toBeInTheDocument(),
     );
+
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL');
+    vi.mocked(targetsApi.listReviews).mockRejectedValueOnce(
+      new Error('Reviews unavailable'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'CSV' }));
+    await screen.findByText('Could not export analysis: Reviews unavailable');
+    expect(createObjectURL).not.toHaveBeenCalled();
   });
 
-  it('loads the analysis workspace when exporting Markdown from the collection', async () => {
+  it('exports Markdown context and the complete CSV dataset from the collection, with retry on retrieval failure', async () => {
     authState.signedIn = true;
+    const reviews = Array.from({ length: 20 }, (_, index) => ({
+      id: `internal-${index + 1}`,
+      sourceReviewId: `provider-${index + 1}`,
+      reviewText: `Collection review ${index + 1}`,
+      rating: 5,
+      reviewerName: null,
+      reviewedAt: null,
+      reviewUrl: null,
+    }));
     const target = makeTarget({
       id: 'target-markdown-export',
       name: 'Exported place',
       ingestionStatus: 'succeeded',
-      reviewCount: 3,
+      reviewCount: 20,
+      reviews: reviews.slice(0, 8),
       averageRating: 4.7,
       rejectedCount: 1,
     });
     const analysis = makeSavedAnalysis(target, 'Markdown analysis');
-    mockReviewDatasets(target);
+    mockReviewDatasets({ ...target, reviews });
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
     vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
@@ -581,13 +612,39 @@ describe('App', () => {
     const markdown = await exportedFile.text();
     expect(markdown).toContain('# Markdown analysis');
     expect(markdown).toContain('- Place: Exported place');
-    expect(markdown).toContain('- Reviews: 3');
+    expect(markdown).toContain('- Reviews: 20');
     expect(markdown).toContain('- Average rating: 4.7 / 5');
     expect(markdown).toContain('### How is the service?');
     expect(markdown).toContain('Customers praise the service.');
     expect(markdown).toContain(
       '- Review review-evidence (5/5, 2026-11-30): Friendly and quick.',
     );
+    expect(targetsApi.listReviews).not.toHaveBeenCalled();
+
+    vi.mocked(targetsApi.listReviews).mockRejectedValueOnce(
+      new Error('Reviews unavailable'),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Export Markdown analysis' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'CSV' }));
+    await screen.findByText('Could not export analysis: Reviews unavailable');
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Export Markdown analysis' }),
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'CSV' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(2));
+    expect(targetsApi.listReviews).toHaveBeenLastCalledWith(
+      'test-token',
+      target.id,
+    );
+    const csv = await (createObjectURL.mock.calls[1][0] as Blob).text();
+    expect(csv.split('\r\n')).toHaveLength(21);
+    expect(csv).toContain('"Collection review 20"');
+    expect(csv).toContain('"provider-20"');
+    expect(csv).not.toContain('internal-');
   });
 
   it('loads all reviews independently of the saved analysis preview when opening its URL', async () => {

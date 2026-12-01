@@ -83,6 +83,21 @@ backend.
 
 ### Browse the complete persisted review dataset (S3-015)
 
+Open a saved analysis from **My Places**, then scroll to **Customer Reviews**.
+The browser loads the complete persisted dataset independently of the saved
+analysis's workspace preview. **Show more reviews** reveals eight additional
+cards at a time until all reviews are visible. The existing rating selector
+and sorting controls operate on the full loaded dataset; choose **All ratings**
+to browse every review. No new S3-016 rating-range or date filters are added.
+
+Each card shows its rating and full text, plus source dates and reviewer names
+when available. Missing source dates are omitted, and missing names are labeled
+**Reviewer name unavailable**. Import timestamps are not shown as review dates.
+Loading, empty, and retryable error states are separate. Changing the active
+analysis or reloading its workspace after **Import reviews** reloads the dataset;
+cancelled requests cannot replace the currently selected analysis's reviews.
+Q&A history and its clearing controls remain independent of review browsing.
+
 `GET /api/analysis-targets/:targetId/reviews` requires a verified Clerk session
 and an AnalysisTarget owned by that user. For a saved analysis, use its
 `analysisTargetId` as `targetId`.

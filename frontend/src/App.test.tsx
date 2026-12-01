@@ -30,6 +30,7 @@ vi.mock('@clerk/clerk-react', () => ({
 vi.mock('./targetsApi', () => ({
   targetsApi: {
     list: vi.fn(),
+    listReviews: vi.fn(),
     listSavedAnalyses: vi.fn(),
     get: vi.fn(),
     getAnalysis: vi.fn(),
@@ -66,6 +67,13 @@ function makeSavedAnalysis(target: AnalysisTarget, name = target.name) {
   };
 }
 
+function mockReviewDatasets(...targets: AnalysisTarget[]) {
+  vi.mocked(targetsApi.listReviews).mockImplementation(async (_token, id) => {
+    const reviews = targets.find((target) => target.id === id)?.reviews ?? [];
+    return { reviews, reviewCount: reviews.length };
+  });
+}
+
 function makeQaHistoryEntry(targetId: string, answer: string): QaHistoryEntry {
   return {
     id: `history-${targetId}`,
@@ -82,6 +90,8 @@ function makeQaHistoryEntry(targetId: string, answer: string): QaHistoryEntry {
 }
 
 beforeEach(() => {
+  vi.mocked(targetsApi.listReviews).mockReset();
+  mockReviewDatasets();
   vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([]);
   vi.mocked(targetsApi.listQaHistory).mockReset();
   vi.mocked(targetsApi.listQaHistory).mockResolvedValue([]);
@@ -101,6 +111,7 @@ describe('App', () => {
   it('shows saved-analysis names in the collection and opens their target', async () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'target-saved' });
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       {
@@ -147,6 +158,7 @@ describe('App', () => {
       rejectedCount: 1,
     });
     const analysis = makeSavedAnalysis(target, 'Markdown analysis');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
     vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
@@ -183,7 +195,7 @@ describe('App', () => {
     expect(markdown).toContain('- Average rating: 4.7 / 5');
   });
 
-  it('restores a saved analysis directly from its URL with its persisted preview and summary', async () => {
+  it('loads all reviews independently of the saved analysis preview when opening its URL', async () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/analyses/analysis-reload');
     const target = makeTarget({
@@ -206,11 +218,23 @@ describe('App', () => {
       analysisId: 'analysis-reload',
       analysisName: 'Saved display name',
     });
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target, 'Saved display name'),
     ]);
     vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+
+    const completeReviews = Array.from({ length: 17 }, (_, index) => ({
+      ...target.reviews[0],
+      id: `persisted-${index}`,
+      reviewText:
+        index === 0 ? target.reviews[0].reviewText : `Beyond preview ${index}`,
+    }));
+    vi.mocked(targetsApi.listReviews).mockResolvedValue({
+      reviews: completeReviews,
+      reviewCount: 17,
+    });
 
     render(<App />);
 
@@ -218,14 +242,22 @@ describe('App', () => {
       await screen.findByRole('heading', { name: 'Saved display name' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Stored review, not a fresh provider result.'),
+      await screen.findByText('Stored review, not a fresh provider result.'),
     ).toBeInTheDocument();
     expect(screen.getByText('17')).toBeInTheDocument();
     expect(screen.getByText('4.2')).toBeInTheDocument();
     expect(screen.getByText('17 reviews')).toBeInTheDocument();
-    expect(
-      screen.getByText('Showing a preview of 1 recent reviews.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/Showing a preview/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(8);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more reviews' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more reviews' }));
+    expect(screen.getByText('Beyond preview 16')).toBeInTheDocument();
+    expect(screen.getAllByRole('article')).toHaveLength(17);
+    expect(targetsApi.listReviews).toHaveBeenCalledWith(
+      'test-token',
+      target.id,
+      expect.any(AbortSignal),
+    );
     expect(targetsApi.getAnalysis).toHaveBeenCalledWith(
       'test-token',
       'analysis-reload',
@@ -242,6 +274,7 @@ describe('App', () => {
       analysisId: 'analysis-history',
       analysisName: 'History selected analysis',
     });
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       {
@@ -310,6 +343,7 @@ describe('App', () => {
     });
     const secondAnalysis = makeSavedAnalysis(second, 'Second saved name');
     secondAnalysis.id = 'analysis-second';
+    mockReviewDatasets(first, second);
     vi.mocked(targetsApi.list).mockResolvedValue([first, second]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       firstAnalysis,
@@ -342,7 +376,7 @@ describe('App', () => {
       screen.getByRole('heading', { name: 'First saved name' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('First analysis persisted review.'),
+      await screen.findByText('First analysis persisted review.'),
     ).toBeInTheDocument();
     expect(
       screen.queryByText('Second analysis persisted review.'),
@@ -369,6 +403,7 @@ describe('App', () => {
       ],
     });
     window.history.replaceState({}, '', '/analyses/analysis-refresh-active');
+    mockReviewDatasets(active);
     vi.mocked(targetsApi.list)
       .mockResolvedValueOnce([active])
       .mockRejectedValueOnce(new Error('Saved analyses could not refresh.'));
@@ -394,7 +429,7 @@ describe('App', () => {
       screen.getByRole('heading', { name: 'Refresh active analysis' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Existing workspace remains visible.'),
+      await screen.findByText('Existing workspace remains visible.'),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/analyses/analysis-refresh-active');
   });
@@ -438,6 +473,7 @@ describe('App', () => {
     const delayed = new Promise<AnalysisTarget>((resolve) => {
       resolveSlow = resolve;
     });
+    mockReviewDatasets(slow, current);
     vi.mocked(targetsApi.list).mockResolvedValue([slow, current]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       { ...makeSavedAnalysis(slow), id: 'analysis-slow' },
@@ -481,6 +517,7 @@ describe('App', () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'target-renamed' });
     const analysis = makeSavedAnalysis(target, 'Old display name');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
     vi.mocked(targetsApi.renameAnalysis).mockResolvedValue({
@@ -516,6 +553,7 @@ describe('App', () => {
     const source = makeSavedAnalysis(target, 'Source analysis');
     const copyTarget = makeTarget({ id: 'target-copy' });
     const copy = makeSavedAnalysis(copyTarget, 'Independent copy');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
     vi.mocked(targetsApi.saveAsAnalysis).mockResolvedValue(copy);
@@ -554,6 +592,7 @@ describe('App', () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'target-copy-error' });
     const source = makeSavedAnalysis(target, 'Copy error source');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
     vi.mocked(targetsApi.saveAsAnalysis).mockRejectedValue(
@@ -584,6 +623,7 @@ describe('App', () => {
     const source = makeSavedAnalysis(target, 'Source to keep');
     const copyTarget = makeTarget({ id: 'target-delete-copy' });
     const copy = makeSavedAnalysis(copyTarget, 'Copy to remove');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([source]);
     vi.mocked(targetsApi.saveAsAnalysis).mockResolvedValue(copy);
@@ -627,6 +667,7 @@ describe('App', () => {
     authState.signedIn = true;
     const target = makeTarget({ id: 'target-rename-failure' });
     const analysis = makeSavedAnalysis(target, 'Original name');
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([analysis]);
     vi.mocked(targetsApi.renameAnalysis).mockRejectedValue(
@@ -689,6 +730,7 @@ describe('App', () => {
       ],
     });
 
+    mockReviewDatasets(targetA, targetB);
     vi.mocked(targetsApi.list).mockResolvedValue([targetA, targetB]);
     vi.mocked(targetsApi.get).mockImplementation(async (_token, id) => {
       if (id === 'target-a') return targetA;
@@ -792,6 +834,7 @@ describe('App', () => {
       },
     );
 
+    mockReviewDatasets(targetA, targetB);
     vi.mocked(targetsApi.list).mockResolvedValue([targetA, targetB]);
     vi.mocked(targetsApi.get).mockImplementation(async (_token, id) => {
       if (id === 'target-a') return delayedTargetA;
@@ -905,6 +948,7 @@ describe('App', () => {
       resolveOldAnswer = resolve;
     });
 
+    mockReviewDatasets(targetA, targetB);
     vi.mocked(targetsApi.list).mockResolvedValue([targetA, targetB]);
     vi.mocked(targetsApi.get).mockImplementation(async (_token, id) => {
       if (id === 'target-a') return targetA;
@@ -1024,6 +1068,7 @@ describe('App', () => {
       ],
     });
 
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.get).mockResolvedValue(target);
 
@@ -1051,7 +1096,7 @@ describe('App', () => {
     );
 
     expect(
-      screen.getByText('Excellent coffee and service.'),
+      await screen.findByText('Excellent coffee and service.'),
     ).toBeInTheDocument();
 
     expect(
@@ -1107,6 +1152,7 @@ describe('App', () => {
           },
         ],
       });
+      mockReviewDatasets(target);
       vi.mocked(targetsApi.list).mockResolvedValue([target]);
       vi.mocked(targetsApi.get).mockResolvedValue(target);
       vi.mocked(targetsApi.ask).mockResolvedValue('Customers like the food.');
@@ -1126,7 +1172,7 @@ describe('App', () => {
       expect(screen.getByText('2')).toBeInTheDocument();
       expect(screen.getByText('3')).toBeInTheDocument();
       expect(screen.getAllByText(importLabel).length).toBeGreaterThan(0);
-      expect(screen.getByText('Great food')).toBeInTheDocument();
+      expect(await screen.findByText('Great food')).toBeInTheDocument();
 
       await waitFor(() => {
         expect(
@@ -1158,6 +1204,7 @@ describe('App', () => {
       authState.signedIn = true;
       window.history.replaceState({}, '', '/targets/target-1');
       const target = makeTarget({ ingestionStatus });
+      mockReviewDatasets(target);
       vi.mocked(targetsApi.list).mockResolvedValue([target]);
       vi.mocked(targetsApi.get).mockResolvedValue(target);
 
@@ -1182,6 +1229,7 @@ describe('App', () => {
   it('shows saved places after loading and opens the selected place', async () => {
     authState.signedIn = true;
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),
@@ -1429,6 +1477,9 @@ describe('App', () => {
         },
       ],
     });
+    vi.mocked(targetsApi.listReviews)
+      .mockResolvedValueOnce({ reviews: [], reviewCount: 0 })
+      .mockResolvedValue({ reviews: afterImport.reviews, reviewCount: 1 });
     vi.mocked(targetsApi.list).mockResolvedValue([beforeImport]);
     vi.mocked(targetsApi.get)
       .mockResolvedValueOnce(beforeImport)
@@ -1441,6 +1492,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('region', { name: 'ReviewLens unavailable' }),
     ).toBeInTheDocument();
+    await screen.findByText('No reviews imported yet');
     fireEvent.click(
       await screen.findByRole('button', { name: 'Import reviews' }),
     );
@@ -1505,6 +1557,9 @@ describe('App', () => {
       ],
       ingestionStatus: 'succeeded',
     });
+    vi.mocked(targetsApi.listReviews)
+      .mockResolvedValueOnce({ reviews: before.reviews, reviewCount: 1 })
+      .mockResolvedValue({ reviews: after.reviews, reviewCount: 2 });
     vi.mocked(targetsApi.list).mockResolvedValue([before]);
     vi.mocked(targetsApi.get)
       .mockResolvedValueOnce(before)
@@ -1520,6 +1575,7 @@ describe('App', () => {
       dataset: { reviewCount: 2, averageRating: 4 },
     });
     render(<App />);
+    await screen.findByText('Still saved after a refresh.');
     fireEvent.click(
       await screen.findByRole('button', { name: 'Import reviews' }),
     );
@@ -1567,6 +1623,7 @@ describe('App', () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/targets/target-1');
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.get)
       .mockResolvedValueOnce(target)
@@ -1591,6 +1648,7 @@ describe('App', () => {
   it('removes a saved place from the collection after successful deletion', async () => {
     authState.signedIn = true;
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),
@@ -1620,6 +1678,7 @@ describe('App', () => {
   it('requires confirmation before deleting a saved place', async () => {
     authState.signedIn = true;
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),
@@ -1666,6 +1725,7 @@ describe('App', () => {
   it('keeps a saved place if server-side deletion fails', async () => {
     authState.signedIn = true;
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),
@@ -1725,6 +1785,7 @@ describe('App', () => {
   it('uses a readable fallback when deletion rejects with a non-Error', async () => {
     authState.signedIn = true;
     const target = makeTarget();
+    mockReviewDatasets(target);
     vi.mocked(targetsApi.list).mockResolvedValue([target]);
     vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([
       makeSavedAnalysis(target),

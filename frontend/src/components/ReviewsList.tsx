@@ -6,6 +6,9 @@ interface ReviewsListProps {
   placeName: string;
   reviews: Review[];
   totalReviewCount?: number;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
 }
 
 type SortOrder = 'newest' | 'oldest' | 'highest' | 'lowest';
@@ -21,7 +24,7 @@ function reviewTimestamp(review: Review): number {
 function formatDate(date: string | null): string | null {
   if (!date) return null;
   const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return null;
+  if (Number.isNaN(parsed.getTime())) return date;
   return parsed.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -34,6 +37,9 @@ export default function ReviewsList({
   placeName,
   reviews,
   totalReviewCount = reviews.length,
+  loading = false,
+  error,
+  onRetry,
 }: ReviewsListProps) {
   const [rating, setRating] = useState('all');
   const [sort, setSort] = useState<SortOrder>('newest');
@@ -68,27 +74,36 @@ export default function ReviewsList({
     <section
       className="panel review-list"
       aria-label={`Imported reviews for ${placeName}`}
+      aria-busy={loading}
     >
       <header className="review-list__header">
         <div>
           <p className="eyebrow">IMPORTED FROM GOOGLE MAPS</p>
           <h2>Customer Reviews</h2>
-          <p className="muted">
-            Browse the real reviews imported for {placeName}. These are the
-            evidence behind your AI answers.
-          </p>
+          <p className="muted">Browse all saved reviews for {placeName}.</p>
         </div>
-        <span className="review-list__count">
-          {totalReviewCount} {totalReviewCount === 1 ? 'review' : 'reviews'}
-        </span>
+        {!loading && !error && (
+          <span className="review-list__count">
+            {totalReviewCount} {totalReviewCount === 1 ? 'review' : 'reviews'}
+          </span>
+        )}
       </header>
-      {totalReviewCount > reviews.length && (
+      {!loading && !error && totalReviewCount > reviews.length && (
         <p className="muted">
           Showing a preview of {reviews.length} recent reviews.
         </p>
       )}
 
-      {reviews.length === 0 ? (
+      {loading ? (
+        <p role="status">Loading all reviews…</p>
+      ) : error ? (
+        <div className="review-list__empty">
+          <p role="alert">Could not load reviews: {error}</p>
+          <button type="button" className="button secondary" onClick={onRetry}>
+            Retry loading reviews
+          </button>
+        </div>
+      ) : reviews.length === 0 ? (
         <div className="review-list__empty">
           <span className="review-list__empty-icon" aria-hidden="true">
             ☆
@@ -150,9 +165,7 @@ export default function ReviewsList({
           ) : (
             <div className="review-list__items">
               {filtered.slice(0, visibleCount).map((review) => {
-                const shownDate =
-                  formatDate(review.reviewedAt) ??
-                  formatDate(review.createdAt ?? null);
+                const shownDate = formatDate(review.reviewedAt);
                 const rounded = Math.max(
                   0,
                   Math.min(5, Math.round(review.rating)),
@@ -168,17 +181,18 @@ export default function ReviewsList({
                       <div className="review-list__byline">
                         <strong>
                           {review.reviewerName?.trim() ||
-                            'Google Maps reviewer'}
+                            'Reviewer name unavailable'}
                         </strong>
-                        {shownDate && (
-                          <time
-                            dateTime={
-                              review.reviewedAt ?? review.createdAt ?? ''
-                            }
-                          >
-                            {shownDate}
-                          </time>
-                        )}
+                        {shownDate &&
+                          (Number.isNaN(Date.parse(review.reviewedAt!)) ? (
+                            <span className="review-list__date">
+                              {shownDate}
+                            </span>
+                          ) : (
+                            <time dateTime={review.reviewedAt!}>
+                              {shownDate}
+                            </time>
+                          ))}
                       </div>
                       <div
                         className="review-list__stars"

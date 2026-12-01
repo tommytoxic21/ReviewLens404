@@ -33,6 +33,42 @@ const sampleReviews: Review[] = [
 ];
 
 describe('ReviewsList', () => {
+  it('does not present an import timestamp or invented name as source metadata', () => {
+    render(
+      <ReviewsList
+        placeName="Cafe"
+        reviews={[
+          {
+            ...sampleReviews[0],
+            reviewerName: null,
+            reviewedAt: null,
+            createdAt: '2026-12-01T00:00:00Z',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Reviewer name unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Dec 1, 2026')).not.toBeInTheDocument();
+    expect(screen.getByRole('article').querySelector('time')).toBeNull();
+  });
+
+  it('preserves a source date string that cannot be formatted as a calendar date', () => {
+    render(
+      <ReviewsList
+        placeName="Cafe"
+        reviews={[
+          {
+            ...sampleReviews[0],
+            reviewedAt: '2 months ago',
+            createdAt: '2026-12-01T00:00:00Z',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('2 months ago')).toBeInTheDocument();
+    expect(screen.queryByText('Dec 1, 2026')).not.toBeInTheDocument();
+  });
+
   it('shows real imported reviews, star ratings, and dates', () => {
     render(<ReviewsList placeName="Joe's Pizza" reviews={sampleReviews} />);
     expect(

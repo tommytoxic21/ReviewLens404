@@ -43,6 +43,20 @@ const newer: QaHistoryEntry = {
   createdAt: '2026-12-01T07:53:13.000Z',
 };
 
+newer.response.supportingReviews = [
+  {
+    ...newer.response.evidence![0]!,
+    text: 'Full persisted review: friendly staff and long waits.',
+  },
+  {
+    id: 'review-2',
+    analysisTargetId: 'target-a',
+    text: 'Another relevant review.',
+    rating: 4,
+    reviewedAt: null,
+  },
+];
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -59,6 +73,12 @@ describe('Q&A response presentation', () => {
     );
 
     await screen.findByText(newer.response.answer);
+    fireEvent.click(screen.getByText('View Supporting Reviews (2)'));
+    expect(
+      screen.getByRole('region', { name: 'Saved supporting reviews' }),
+    ).toHaveTextContent(
+      'Full persisted review: friendly staff and long waits.',
+    );
     expect(
       screen.getByRole('region', { name: 'Supporting Evidence' }),
     ).toHaveTextContent(newer.response.evidence![0]!.text);
@@ -119,7 +139,18 @@ describe('Q&A response presentation', () => {
     expect(screen.getByText('Loading Q&A history…')).toBeInTheDocument();
 
     await act(async () => {
-      resolveHistory([older, newer]);
+      resolveHistory([
+        older,
+        {
+          ...newer,
+          response: {
+            ...newer.response,
+            supportingReviews: newer.response.supportingReviews!.map(
+              (review) => ({ ...review, availability: 'unavailable' }),
+            ),
+          },
+        },
+      ]);
     });
 
     expect(response).toHaveTextContent(newer.response.answer);
@@ -128,6 +159,12 @@ describe('Q&A response presentation', () => {
     ).toHaveTextContent(newer.response.evidence![0]!.text);
 
     expect(screen.getAllByText(newer.response.answer)).toHaveLength(1);
+    fireEvent.click(screen.getByText('View Supporting Reviews (2)'));
+    expect(
+      screen.getAllByText(
+        'No longer in the current dataset. Saved version shown.',
+      ),
+    ).toHaveLength(2);
 
     const history = screen.getByRole('region', {
       name: 'Q&A history',

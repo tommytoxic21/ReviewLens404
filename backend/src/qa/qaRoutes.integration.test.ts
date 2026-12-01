@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { eq } from 'drizzle-orm';
 import { resolve } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -294,7 +295,20 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
 
     const response = await ask(firstTargetId);
     expect(response.statusCode).toBe(200);
+    expect(response.json().supportingReviews).toEqual(
+      [selected!, first].map((review) => ({
+        id: review.id,
+        analysisTargetId: firstTargetId,
+        text: review.text,
+        rating: review.rating,
+        reviewedAt: review.reviewDate,
+        sourceReviewId: review.sourceReviewId,
+        reviewerName: review.reviewerName,
+        reviewUrl: review.reviewUrl,
+      })),
+    );
     expect(response.json()).toEqual({
+      supportingReviews: response.json().supportingReviews,
       status: 'answered',
       answer: 'Two reviewers report limited battery life.',
       reviewsUsed: 2,
@@ -355,11 +369,95 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().evidence).toHaveLength(1);
     expect(response.json().evidence[0].text).toBe(longText.slice(0, 1500));
+    expect(response.json().supportingReviews[0].text).toBe(longText);
     expect(response.json().evidence[0].text).toBe(
       answer.mock.calls[0]![1].reviews.find(
         (review: { id: string }) => review.id === selected!.id,
       ).text,
     );
+  });
+
+  it('S3-014: persists the selected larger set and flags changed or removed reviews without rewriting history', async () => {
+    const selected = await connection.db
+      .insert(reviews)
+      .values(
+        Array.from({ length: 7 }, (_, index) => ({
+          analysisTargetId: firstTargetId,
+          sourceReviewId: `support-${index}`,
+          text:
+            `Service review ${index}. ` +
+            'Detailed customer experience. '.repeat(70),
+          rating: 3,
+          reviewerName: `Reviewer ${index}`,
+          reviewDate: null,
+        })),
+      )
+      .returning();
+    const all = await connection.db.select().from(reviews);
+    const foreign = all.find(
+      (review) => review.analysisTargetId === strangersTargetId,
+    )!;
+    answer.mockResolvedValue({
+      status: 'answered',
+      answer: 'Several customers describe the service.',
+      supportingReviewIds: [
+        ...selected.slice(0, 5).map((review) => review.id),
+        foreign.id,
+        'invented',
+        selected[0]!.id,
+        selected[5]!.id,
+      ],
+    });
+    const response = await ask(firstTargetId);
+    expect(response.statusCode).toBe(200);
+    const result = response.json();
+    expect(result.evidence).toHaveLength(5);
+    expect(result.supportingReviews).toHaveLength(6);
+    expect(
+      result.supportingReviews.map((review: { id: string }) => review.id),
+    ).toEqual(selected.slice(0, 6).map((review) => review.id));
+    expect(result.supportingReviews[0].text).toBe(selected[0]!.text);
+    expect(result.evidence[0].text).toBe(selected[0]!.text.slice(0, 1500));
+    expect(result.totalReviews).toBe(8);
+    expect(response.body).not.toContain('PRIVATE USER B SECRET');
+    expect(response.body).not.toContain(selected[6]!.id);
+    const savedBefore = await connection.db.select().from(qaHistory);
+    expect(savedBefore[0]!.response).toEqual(result);
+
+    // Re-ingestion updates the existing source review, retaining its identity.
+    reviewSource.fetchReviews.mockResolvedValue([
+      {
+        sourceReviewId: 'support-0',
+        reviewText: 'Updated service experience.',
+        rating: 4,
+      },
+    ]);
+    const ingestion = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/ingestions`,
+      headers: owner,
+      payload: {},
+    });
+    expect(ingestion.statusCode).toBe(201);
+    await connection.db.delete(reviews).where(eq(reviews.id, selected[1]!.id));
+    const restored = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+    expect(restored.statusCode).toBe(200);
+    const snapshots = restored.json().history[0].response.supportingReviews;
+    expect(snapshots[0]).toEqual({
+      ...result.supportingReviews[0],
+      availability: 'changed',
+    });
+    expect(snapshots[1]).toEqual({
+      ...result.supportingReviews[1],
+      availability: 'unavailable',
+    });
+    expect(snapshots.slice(2)).toEqual(result.supportingReviews.slice(2));
+    expect(await connection.db.select().from(qaHistory)).toEqual(savedBefore);
+    expect(answer).toHaveBeenCalledOnce();
   });
 
   it('uses only the selected target and replaces evidence after a switch', async () => {

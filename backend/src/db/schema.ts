@@ -1,4 +1,5 @@
 import type { ReviewQaResult } from '../qa/openAiReviewQa.js';
+import type { SupportingReviewEvidence } from '../qa/qaService.js';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -143,6 +144,7 @@ export const qaHistory = pgTable(
         ReviewQaResult & {
           reviewsUsed: number;
           totalReviews: number;
+          supportingReviews?: SupportingReviewEvidence[];
           evidence?: {
             id: string;
             rating: number;

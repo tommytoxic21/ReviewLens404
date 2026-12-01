@@ -89,6 +89,11 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       ],
     };
 
+    const expected = {
+      ...expectedResponse,
+      supportingReviews: expectedResponse.evidence,
+    };
+
     await expect(
       answerQuestionForTarget(
         db,
@@ -97,7 +102,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
         'What do customers dislike?',
         model,
       ),
-    ).resolves.toEqual(expectedResponse);
+    ).resolves.toEqual(expected);
 
     expect(contextMock).toHaveBeenCalledWith(db, user, targetId);
     expect(answer).toHaveBeenCalledWith('What do customers dislike?', evidence);
@@ -107,7 +112,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       user,
       targetId,
       'What do customers dislike?',
-      expectedResponse,
+      expected,
     );
   });
 
@@ -131,6 +136,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
     expect(result.status).toBe('insufficient_evidence');
     expect(result.answer).toMatch(/parking safety/);
     expect(result.evidence).toEqual([]);
+    expect(result.supportingReviews).toEqual([]);
     expect(listReviewsMock).not.toHaveBeenCalled();
 
     expect(saveHistoryMock).toHaveBeenCalledExactlyOnceWith(
@@ -188,7 +194,14 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
         }),
       },
     );
+    expect(result.supportingReviews).toEqual(
+      result.evidence.map((review) => ({
+        ...review,
+        text: `  ${review.text} Additional persisted text outside the supplied excerpt.`,
+      })),
+    );
     expect(result).toEqual({
+      supportingReviews: result.supportingReviews,
       status: 'answered',
       answer: 'Service experiences vary.',
       reviewsUsed: 3,
@@ -254,6 +267,24 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       'review-3',
     ]);
     expect(result.reviewsUsed).toBe(8);
+    expect(result.supportingReviews.map((review) => review.id)).toEqual([
+      'review-7',
+      'review-6',
+      'review-5',
+      'review-4',
+      'review-3',
+      'review-2',
+    ]);
+    expect(
+      result.supportingReviews.some((review) => review.id === 'review-1'),
+    ).toBe(false);
+    expect(saveHistoryMock).toHaveBeenCalledWith(
+      db,
+      user,
+      targetId,
+      'How is service?',
+      result,
+    );
   });
 
   it.each(['empty', 'unknown', 'outside-context', 'deleted', 'changed'])(

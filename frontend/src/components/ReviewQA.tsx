@@ -301,7 +301,9 @@ export default function ReviewQA({
             Based on {latestResponse.response.reviewsUsed} of{' '}
             {latestResponse.response.totalReviews} reviews.
           </span>
-          <SupportingEvidence response={latestResponse.response} />
+          <SupportingEvidence
+            response={latestHistoryEntry?.response ?? latestResponse.response}
+          />
         </div>
       )}
 

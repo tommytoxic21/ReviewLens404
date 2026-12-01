@@ -277,7 +277,7 @@ visible even if refreshing history fails. Legacy answers without evidence, old
 context-wide evidence without target identity, and `insufficient_evidence`
 responses have no Supporting Evidence section. Existing exports and legacy
 history remain unchanged. Representative support is not an exhaustive set of
-matching reviews; that larger view belongs to S3-014.
+matching reviews; the larger selected set is available through S3-014 below.
 
 A model response claiming to answer without any verifiable citations remains a
 `502` provider-response error: no unsupported answer is displayed or saved, and
@@ -309,6 +309,58 @@ Manual verification (start backend and frontend with `npm run dev` in each):
 
 Automated provider tests use mocks. A live OpenAI walkthrough is still needed to
 assess the semantic relevance of the model's selected reviews.
+
+## View supporting reviews (S3-014)
+
+A grounded answer with additional selected support offers **View Supporting
+Reviews (N)** beneath its representative evidence. Activate it again to collapse.
+The list includes the representative reviews and any additional reviews explicitly
+selected by the model in the same Q&A call. It preserves their full saved text,
+ratings, available names/dates, original-review links, and persisted IDs. The
+existing **Customer Reviews** browser remains the complete current dataset with
+its independent filtering, sorting, and pagination.
+
+The model considers at most 80 reviews, subject to existing text budgets. Being
+included in its prompt does not make a review relevant. The backend validates
+and deduplicates every selected ID against both that context and the current
+owned dataset. Up to five excerpts remain visible as representative evidence;
+`supportingReviews` holds the full selected set in the same persisted JSONB
+response. Legacy history and insufficient-evidence answers show no larger-list
+control. No new model call, database migration, or search infrastructure is used.
+
+Supporting reviews are explicitly labeled **saved versions from answer time**.
+When history loads, removed review IDs are marked unavailable and updated text
+or metadata is marked changed. The original snapshot remains inspectable and
+is never passed off as a current dataset record. Re-ingestion refreshes the
+history check; availability is not continuously polled. The full definitions of
+S3-BR-020 through S3-BR-024 are not present in project documentation, so this
+implementation follows the supplied issue outcome and technical guidance.
+
+Manual verification:
+
+1. Start both packages with `npm run dev`, sign in, and open an owned analysis
+   with more than five reviews relevant to a question and some unrelated reviews.
+   Ask the question. Check the representative excerpts and expand **View
+   Supporting Reviews**. Confirm the larger list contains only explicitly
+   selected reviews; compare IDs, full text, and metadata with persisted records.
+2. Collapse and expand with mouse and keyboard (Tab, Enter/Space). Check the
+   scrollable list at desktop and mobile widths, including long text and IDs.
+   Verify missing metadata is not invented and original-review links are safe.
+3. Reload/reopen the saved analysis and confirm the selection persists. Switch
+   targets during a delayed question/history response; no earlier target's
+   supporting reviews should appear in the new workspace.
+4. Re-ingest an updated selected review and confirm its saved version is labeled
+   changed. In a disposable test database, remove a selected Review and reload
+   history: its snapshot must be labeled unavailable. New unrelated reviews must
+   not join an old answer's selection. Historical text must remain unchanged.
+5. Check a question with only a small supporting set, a refusal, and legacy
+   history: no empty or redundant larger-list control should appear. Verify
+   representative evidence, history clearing, saved analyses, complete review
+   browsing/filtering, and CSV/Markdown exports still work.
+
+Provider tests are mocked; verify semantic relevance with a live OpenAI request
+as part of acceptance. A larger set is shown only when the model identifies one
+within the bounded context, not whenever the complete dataset has many reviews.
 
 ## Code quality and tests
 

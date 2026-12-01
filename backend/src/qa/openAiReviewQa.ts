@@ -1,4 +1,4 @@
-import type { ReviewContext } from './reviewContext.js';
+import { MAX_CONTEXT_REVIEWS, type ReviewContext } from './reviewContext.js';
 import { ReviewQaError } from './qaService.js';
 
 export type ReviewQaResult = {
@@ -43,7 +43,8 @@ If the question is unrelated to the active target, or requests analysis of anoth
 Apply this scope boundary to both direct and indirect requests, including unnamed competitors, other branches, and comparisons. A reference to another platform in review text does not constitute review data from that platform.
 Answer comparisons only when the supplied review evidence supports the requested comparison. Attribute comparative statements to the reviewers who made them and describe their limits; do not present them as an independent analysis of another entity or platform.
 If the evidence is mixed or limited, describe the uncertainty explicitly instead of guessing.
-For an answered response, select two to five distinct representative reviews that directly support the answer and return their exact persisted IDs in supportingReviewIds, in order of relevance. Include differing perspectives when the answer describes mixed evidence.
+For an answered response, return the exact persisted IDs of all supplied reviews directly relevant to the question and grounded answer in supportingReviewIds, with no duplicates. Put two to five distinct representative reviews first, followed by any additional relevant reviews. The first five should cover the main findings and differing perspectives when the answer describes mixed evidence.
+Do not classify a review as relevant merely because it appears in the supplied context. Exclude unrelated reviews. This selected set is not necessarily the complete dataset or an exhaustive search for matches.
 Use only IDs from reviewSubset. If only one review supports the answer, return only that ID; never add unrelated reviews to meet a quota. If no supplied reviews support an answer, use status "insufficient_evidence" and an empty supportingReviewIds array.
 For every insufficient_evidence response, return an empty supportingReviewIds array.
 Paraphrase the analysis in answer. Do not generate evidence excerpts or reviewer metadata; the server retrieves those from persisted reviews using your selected IDs.
@@ -83,7 +84,8 @@ export class OpenAiReviewQa implements ReviewQaModel {
         body: JSON.stringify({
           model: this.model,
           store: false,
-          max_output_tokens: 800,
+          // Allow room for up to 80 persisted UUIDs as well as the answer.
+          max_output_tokens: 4096,
           instructions: REVIEW_QA_INSTRUCTIONS,
           input: JSON.stringify({
             target: {
@@ -114,7 +116,7 @@ export class OpenAiReviewQa implements ReviewQaModel {
                   supportingReviewIds: {
                     type: 'array',
                     items: { type: 'string' },
-                    maxItems: MAX_SUPPORTING_REVIEWS,
+                    maxItems: MAX_CONTEXT_REVIEWS,
                   },
                 },
               },

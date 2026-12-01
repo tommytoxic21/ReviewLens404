@@ -5,6 +5,7 @@ import type { Database } from '../db/client.js';
 import { reviews, type Review } from '../db/schema.js';
 import type { NormalizedReview } from './reviewNormalization.js';
 
+/** Load the current persisted dataset, independent of preview or ingestion limits. */
 export async function listReviewsForOwnedTarget(
   db: Database,
   authenticationContext: AuthenticationContext,
@@ -16,7 +17,7 @@ export async function listReviewsForOwnedTarget(
     .select()
     .from(reviews)
     .where(eq(reviews.analysisTargetId, targetId))
-    .orderBy(reviews.createdAt);
+    .orderBy(reviews.createdAt, reviews.id);
 }
 
 export async function getReviewPreviewForOwnedTarget(

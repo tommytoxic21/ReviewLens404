@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   analysisTemplatesApi,
+  templateRunsApi,
   type AnalysisTemplate,
   type TemplateExecution,
 } from '../analysisTemplatesApi';
-import SupportingEvidence from './SupportingEvidence';
+import TemplateExecutionResults from './TemplateExecutionResults';
+import SavedTemplateResults from './SavedTemplateResults';
 import './TemplateExecutionPanel.css';
 
 interface Props {
@@ -30,6 +32,10 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
   const [error, setError] = useState('');
   const [execution, setExecution] = useState<TemplateExecution | null>(null);
   const runRequest = useRef<AbortController | null>(null);
+  const saveRequest = useRef<AbortController | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedExecutionId, setSavedExecutionId] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState('');
   const selected = templates.find((template) => template.id === selectedId);
 
   useEffect(() => {
@@ -58,17 +64,27 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
   useEffect(
     () => () => {
       runRequest.current?.abort();
+      saveRequest.current?.abort();
     },
     [],
   );
 
   const run = async () => {
-    if (!selected || !canRun || suspended || runRequest.current) return;
+    if (
+      !selected ||
+      !canRun ||
+      suspended ||
+      runRequest.current ||
+      saveRequest.current
+    )
+      return;
     const controller = new AbortController();
     runRequest.current = controller;
     setRunning(true);
     setError('');
     setExecution(null);
+    setSavedExecutionId(null);
+    setSaveNotice('');
     try {
       const token = await getToken();
       controller.signal.throwIfAborted();
@@ -90,6 +106,47 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
       if (!controller.signal.aborted) {
         runRequest.current = null;
         setRunning(false);
+      }
+    }
+  };
+
+  const save = async () => {
+    if (
+      !execution ||
+      saveRequest.current ||
+      savedExecutionId === execution.id ||
+      suspended
+    )
+      return;
+    const controller = new AbortController();
+    saveRequest.current = controller;
+    setSaving(true);
+    setError('');
+    setSaveNotice('');
+    try {
+      const token = await getToken();
+      controller.signal.throwIfAborted();
+      await templateRunsApi.save(
+        token,
+        targetId,
+        execution.id,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setSavedExecutionId(execution.id);
+        setSaveNotice('Template result saved.');
+      }
+    } catch (err) {
+      if (!controller.signal.aborted)
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not save this result. Please try again.',
+        );
+    } finally {
+      if (!controller.signal.aborted) {
+        saveRequest.current = null;
+        setSaving(false);
       }
     }
   };
@@ -136,11 +193,12 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
           <select
             id="execution-template"
             value={selectedId}
-            disabled={running || suspended}
+            disabled={running || saving || suspended}
             onChange={(event) => {
               setSelectedId(event.target.value);
               setExecution(null);
               setError('');
+              setSaveNotice('');
             }}
           >
             <option value="">Select a template</option>
@@ -162,7 +220,7 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
           )}
           <button
             className="button primary"
-            disabled={!selected || !canRun || suspended || running}
+            disabled={!selected || !canRun || suspended || running || saving}
             onClick={() => void run()}
           >
             {running ? 'Running template…' : 'Run Template'}
@@ -181,56 +239,48 @@ function TemplateRunner({ targetId, canRun, suspended, getToken }: Props) {
         </p>
       )}
       {execution && execution.analysisTargetId === targetId && (
-        <section
-          className="template-execution__results"
-          aria-label="Template execution results"
-        >
-          <h3>{execution.template.name} — Results</h3>
-          <p role="status">
-            {execution.status === 'completed'
-              ? 'Template run completed.'
-              : execution.status === 'partial_failure'
-                ? 'Some questions failed. Successful answers are shown below.'
-                : 'All questions failed. You can run the template again.'}
-          </p>
-          <p className="hint">
-            These results are temporary and are not added to Q&A history.
-            Navigating away or reloading clears them.
-          </p>
-          <ol>
-            {execution.results.map((result) => (
-              <li className="template-execution__result" key={result.position}>
-                <h4>{result.question}</h4>
-                {result.status === 'failed' ? (
-                  <p role="alert" className="alert error">
-                    Question failed: {result.error.message}
-                  </p>
-                ) : (
-                  <>
-                    {result.status === 'insufficient_evidence' && (
-                      <p className="template-execution__status">
-                        Insufficient evidence
-                      </p>
-                    )}
-                    <p className="template-execution__answer">
-                      {result.response.answer}
-                    </p>
-                    <p className="hint">
-                      Based on {result.response.reviewsUsed} of{' '}
-                      {result.response.totalReviews} saved reviews.
-                    </p>
-                    <SupportingEvidence
-                      response={result.response}
-                      targetId={targetId}
-                      persisted={false}
-                    />
-                  </>
-                )}
-              </li>
-            ))}
-          </ol>
-        </section>
+        <>
+          <TemplateExecutionResults
+            execution={execution}
+            targetId={targetId}
+            saved={savedExecutionId === execution.id}
+          />
+          <button
+            className="button primary"
+            disabled={
+              saving ||
+              running ||
+              suspended ||
+              savedExecutionId === execution.id
+            }
+            onClick={() => void save()}
+          >
+            {saving
+              ? 'Saving result…'
+              : savedExecutionId === execution.id
+                ? 'Result saved'
+                : 'Save result'}
+          </button>
+        </>
       )}
+      {saveNotice && (
+        <p role="status" className="alert success">
+          {saveNotice}
+        </p>
+      )}
+      <SavedTemplateResults
+        targetId={targetId}
+        getToken={getToken}
+        refreshVersion={savedExecutionId}
+        suspended={suspended || saving || running}
+        onDelete={(id) => {
+          if (execution?.id === id) {
+            setExecution(null);
+            setSavedExecutionId(null);
+            setSaveNotice('');
+          }
+        }}
+      />
     </section>
   );
 }

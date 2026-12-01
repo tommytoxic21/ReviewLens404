@@ -5,7 +5,34 @@ import {
   analysisTemplates,
   savedAnalyses,
   qaHistory,
+  templateRuns,
 } from './schema.js';
+
+describe('template run database schema', () => {
+  it('keeps snapshots independent of templates and cascades only with the owning target', () => {
+    const config = getTableConfig(templateRuns);
+    expect(config.columns.map((column) => column.name)).toEqual([
+      'id',
+      'owner_id',
+      'analysis_target_id',
+      'execution',
+      'completed_at',
+      'saved_at',
+    ]);
+    expect(config.foreignKeys).toHaveLength(1);
+    expect(config.foreignKeys[0]!.reference().foreignTable).toBe(
+      analysisTargets,
+    );
+    expect(config.foreignKeys[0]!.onDelete).toBe('cascade');
+    expect(config.indexes.map((index) => index.config.name)).toContain(
+      'template_runs_owner_target_completed_idx',
+    );
+    expect(config.checks.map((check) => check.name)).toContain(
+      'template_runs_execution_valid',
+    );
+    expect(templateRuns.savedAt.notNull).toBe(false);
+  });
+});
 
 describe('analysis template database schema', () => {
   it('stores templates independently from targets with ordered questions and an owner index', () => {

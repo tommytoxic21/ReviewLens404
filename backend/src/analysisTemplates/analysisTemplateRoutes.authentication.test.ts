@@ -19,6 +19,22 @@ describe('analysis template routes with real Clerk authentication middleware', (
     ['DELETE', templatePath],
     [
       'POST',
+      '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-runs',
+    ],
+    [
+      'GET',
+      '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-runs',
+    ],
+    [
+      'GET',
+      '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-runs/11111111-1111-4111-8111-111111111111',
+    ],
+    [
+      'DELETE',
+      '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-runs/11111111-1111-4111-8111-111111111111',
+    ],
+    [
+      'POST',
       '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-executions',
     ],
   ] as const)(

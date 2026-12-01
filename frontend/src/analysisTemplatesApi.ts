@@ -30,6 +30,71 @@ export interface AnalysisTemplate extends AnalysisTemplateInput {
 
 const path = '/api/analysis-templates';
 
+export interface SavedTemplateRun {
+  execution: TemplateExecution;
+  savedAt: string;
+}
+export interface TemplateRunSummary {
+  id: string;
+  templateName: string;
+  status: TemplateExecution['status'];
+  completedAt: string;
+  savedAt: string;
+}
+const runPath = (targetId: string) =>
+  `/api/analysis-targets/${encodeURIComponent(targetId)}/template-runs`;
+
+export const templateRunsApi = {
+  save: async (
+    token: string,
+    targetId: string,
+    executionId: string,
+    signal?: AbortSignal,
+  ): Promise<SavedTemplateRun> => {
+    const result = await request<{ run: SavedTemplateRun }>(
+      runPath(targetId),
+      token,
+      { method: 'POST', body: JSON.stringify({ executionId }), signal },
+    );
+    return result.run;
+  },
+  list: async (
+    token: string,
+    targetId: string,
+    signal?: AbortSignal,
+  ): Promise<TemplateRunSummary[]> => {
+    const result = await request<{ runs: TemplateRunSummary[] }>(
+      runPath(targetId),
+      token,
+      { signal, cache: 'no-store' },
+    );
+    return result.runs;
+  },
+  get: async (
+    token: string,
+    targetId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<SavedTemplateRun> => {
+    const result = await request<{ run: SavedTemplateRun }>(
+      `${runPath(targetId)}/${encodeURIComponent(runId)}`,
+      token,
+      { signal, cache: 'no-store' },
+    );
+    return result.run;
+  },
+  remove: (
+    token: string,
+    targetId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<void> =>
+    request(`${runPath(targetId)}/${encodeURIComponent(runId)}`, token, {
+      method: 'DELETE',
+      signal,
+    }),
+};
+
 export const analysisTemplatesApi = {
   execute: async (
     token: string,

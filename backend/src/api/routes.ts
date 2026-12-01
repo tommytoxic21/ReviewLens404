@@ -10,6 +10,13 @@ import {
 } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
 import { executeAnalysisTemplate } from '../analysisTemplates/templateExecutionService.js';
+import {
+  stageTemplateRun,
+  saveTemplateRun,
+  listSavedTemplateRuns,
+  getSavedTemplateRun,
+  deleteSavedTemplateRun,
+} from '../analysisTemplates/templateRunRepository.js';
 import type { AnalysisTemplate, Review } from '../db/schema.js';
 import {
   createAnalysisTemplate,
@@ -176,7 +183,73 @@ export async function registerApiRoutes(
         targetId,
         dependencies.qaModel,
       );
+      await stageTemplateRun(
+        database,
+        authenticationContext(request),
+        execution,
+      );
       return { execution };
+    },
+  );
+
+  app.post<{ Params: TargetParameters; Body: unknown }>(
+    '/analysis-targets/:targetId/template-runs',
+    async (request) => {
+      const targetId = validateTargetId(request.params.targetId);
+      const body = request.body;
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== 'executionId') ||
+        !('executionId' in body) ||
+        typeof body.executionId !== 'string'
+      ) {
+        throw new RequestValidationError(
+          'Only an executionId string must be provided.',
+        );
+      }
+      return {
+        run: await saveTemplateRun(
+          database,
+          authenticationContext(request),
+          targetId,
+          body.executionId,
+        ),
+      };
+    },
+  );
+  app.get<{ Params: TargetParameters }>(
+    '/analysis-targets/:targetId/template-runs',
+    async (request) => ({
+      runs: await listSavedTemplateRuns(
+        database,
+        authenticationContext(request),
+        validateTargetId(request.params.targetId),
+      ),
+    }),
+  );
+  app.get<{ Params: TargetParameters & { runId: string } }>(
+    '/analysis-targets/:targetId/template-runs/:runId',
+    async (request) => ({
+      run: await getSavedTemplateRun(
+        database,
+        authenticationContext(request),
+        validateTargetId(request.params.targetId),
+        request.params.runId,
+      ),
+    }),
+  );
+  app.delete<{ Params: TargetParameters & { runId: string } }>(
+    '/analysis-targets/:targetId/template-runs/:runId',
+    async (request, reply) => {
+      await deleteSavedTemplateRun(
+        database,
+        authenticationContext(request),
+        validateTargetId(request.params.targetId),
+        request.params.runId,
+      );
+      return reply.code(204).send();
     },
   );
 

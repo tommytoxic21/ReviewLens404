@@ -413,7 +413,8 @@ methods for template selection in an analysis workspace.
 
 Only saved edits persist; unsaved drafts are discarded when leaving the page.
 Concurrent edits use the backend's last-write-wins behavior. Template execution
-and saved execution results remain separate S3-022 and S3-023 work.
+is available in the analysis workspace (S3-022, below). Saving execution results
+remains separate S3-023 work.
 
 ### Authenticated API
 
@@ -498,9 +499,9 @@ S3-022 can load an owned template by UUID through
 `requireAnalysisTemplateForOwner` and execute its questions in array order
 against an independently authorized target. S3-023 can add execution records
 referencing the template UUID and snapshot the ordered questions/name at run
-time so later edits or deletion do not rewrite historical results. Neither
-execution nor result persistence is implemented here; template CRUD makes no
-OpenAI or review-provider requests.
+time so later edits or deletion do not rewrite historical results. Template CRUD
+makes no OpenAI or review-provider requests; only the explicit S3-022 execution
+action invokes the existing Q&A model. Execution results are not yet persisted.
 
 Automated tests in `backend/src/analysisTemplates/` exercise CRUD through the
 production app/error handler with mocked Clerk identity and real PostgreSQL,
@@ -510,6 +511,114 @@ constraint failures. `backend/src/db/schema.test.ts` also checks the schema.
 Frontend tests cover authenticated API contracts, CRUD interactions, reloads,
 question ordering and validation, confirmation/cancellation, API failures,
 expired sessions, stale requests, account changes, and application navigation.
+
+## Execute an analysis template (S3-022)
+
+Open a saved analysis or target workspace and find **Run an Analysis Template**,
+separate from ordinary Q&A. Select a saved template to preview its ordered
+questions, then choose **Run Template**. The control is disabled until reviews
+are available and while the workspace is loading/importing or a run is underway.
+The server also requires ownership and at least one successful ingestion for
+that target. An earlier successful dataset remains usable after a failed refresh.
+
+The panel shows loading and empty-library states, retryable API errors, and an
+execution indicator. Results appear together when the run finishes, in original
+question order. Each question shows an answer, an insufficient-evidence response,
+or an individual failure. Successful answers remain visible when other questions
+fail. Representative evidence and larger supporting-review sets use the existing
+`SupportingEvidence` and `ReviewCard` components. These are transient results;
+they are not saved to ordinary Q&A history or included in its exports.
+
+### Execution API contract
+
+`POST /api/analysis-targets/:targetId/template-executions` requires a Clerk
+session and JSON `{ "templateId": "<saved-template-uuid>" }`. For a saved
+analysis, use its `analysisTargetId`, not its saved-analysis UUID. No owner IDs,
+questions, reviews, or review-browser filters are accepted. The endpoint loads
+the owned template and owned target's persisted reviews before invoking AI.
+
+A processed run returns `200 { "execution": ... }`, including partially or
+entirely failed runs. `execution` contains:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Generated UUID identifying this in-memory run; no saved lookup endpoint exists |
+| `template` | Snapshot of `id`, `name`, ordered `questions`, and `updatedAt` |
+| `analysisTargetId` | Authorized dataset's target UUID |
+| `dataset` | `totalReviews` and `reviewsUsed` for the bounded context at run start |
+| `startedAt`, `completedAt` | ISO timestamps |
+| `status` | `completed`, `partial_failure`, or `failed` |
+| `results` | Ordered question results with one-based `position` and original `question` |
+
+Each successful question result contains `status: "answered"` or
+`"insufficient_evidence"` and `response`, using the existing Q&A response fields:
+`status`, `answer`, `reviewsUsed`, `totalReviews`, `evidence`, and
+`supportingReviews`. Insufficient evidence (including scope refusals) is a valid
+response, not an execution failure. Failed questions contain `status: "failed"`
+and `error: { "code": "QUESTION_FAILED", "message": "..." }` instead of a
+response. Their safe error message does not expose provider or database details.
+The template/question/evidence snapshots and run UUID can be persisted by S3-023
+without changing the response contract.
+
+Preflight failures use `{ "error": "message" }`: `400` for malformed IDs or
+bodies/extra fields; `401` for an absent/invalid session; `404` for missing or
+other-user templates/targets; `409` for no usable successfully ingested reviews;
+`503` for unconfigured Q&A; and the existing generic `500` for unexpected setup
+failures. All preflight checks complete before any model call.
+
+### Grounding, execution strategy, and limits
+
+`templateExecutionService.ts` executes the 1–5 saved questions sequentially with
+one call to the existing Q&A model per question, continuing after individual
+failures. It calls the shared `answerQuestionWithContext` path extracted from
+`qaService.ts`. Ordinary `answerQuestionForTarget` still saves ordinary Q&A
+history; template execution does not call that persistence wrapper.
+
+Each run captures one server-built `buildReviewContext` snapshot: the existing
+limits remain 80 recent persisted reviews, 1,500 characters per review, and
+30,000 review characters total. Thus execution uses the active persisted dataset
+with the same bounded context as ordinary Q&A, not an exhaustive analysis of
+every review. Review-browser filters do not affect it. The existing OpenAI
+instructions, scope guards, insufficient-evidence handling, selected review-ID
+validation, representative excerpts (up to five), and larger supporting sets
+are reused. Evidence is rechecked against current persistence after each model
+call, so fabricated, out-of-context, deleted, or changed excerpts cannot become
+supporting evidence. Concurrent edits to templates or additional reviews do not
+change the run's original questions/context.
+
+Execution does not import or modify reviews, templates, saved analyses, ingestion
+attempts, or Q&A history. No database migration or additional dependency is needed.
+There are no background jobs, automatic retries, or streaming per-question progress.
+The existing provider timeout is 30 seconds per question; a five-question run may
+take roughly 150 seconds plus database/network overhead. Deployment proxies must
+allow a request of that duration. Re-running executes all questions again and can
+incur additional model usage. Navigation aborts the browser request and discards
+late responses; it does not guarantee cancellation of server-side AI work.
+Results are cleared on target/analysis changes, template selection changes,
+navigation away, or page reload. Saved execution history remains S3-023.
+
+### Manual verification
+
+1. Configure the existing backend OpenAI key/model, start both development servers,
+   sign in, and create a template with several questions in **Analysis Templates**.
+2. Open an owned saved analysis with successfully ingested reviews. Select the
+   template, confirm the preview order, and run it. Verify pending controls are
+   disabled and each answer appears in order with supporting evidence where available.
+3. Expand **View Supporting Reviews** when the model selects more than five reviews.
+   Try an unsupported question and verify the insufficient-evidence explanation.
+4. Confirm ordinary Q&A history and review counts remain unchanged. Switch targets
+   during a run and verify the old run never appears in the new workspace.
+5. Test an empty dataset/library, expired session, and unavailable API. Recover and
+   retry. For deterministic partial-provider failures use the automated tests; a live
+   provider failure is not required to verify acceptance.
+
+The backend integration suite uses real disposable PostgreSQL data and mocked AI
+calls to check ordered execution, selected datasets, partial failures, evidence,
+scope-instruction reuse, ownership, preflight errors, snapshot behavior, and
+unchanged persisted data. Frontend tests cover API serialization, previews,
+pending/duplicate submission behavior, result/evidence display, errors/retries,
+and stale responses during target switches. Live model semantic behavior is not
+established by mocked tests.
 
 ## Code quality and tests
 

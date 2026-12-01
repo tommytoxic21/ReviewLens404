@@ -1,0 +1,49 @@
+.template-execution select {
+  width: 100%;
+  max-width: 640px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 12px;
+  font: inherit;
+  color: #172334;
+  background: #fff;
+  margin-bottom: 20px;
+}
+
+.template-execution__preview {
+  margin-bottom: 24px;
+}
+
+.template-execution ol {
+  padding-left: 24px;
+}
+
+.template-execution li,
+.template-execution h3,
+.template-execution h4 {
+  overflow-wrap: anywhere;
+}
+
+.template-execution__preview li + li {
+  margin-top: 8px;
+}
+
+.template-execution__results {
+  margin-top: 28px;
+  border-top: 1px solid #e2e7ee;
+  padding-top: 24px;
+}
+
+.template-execution__result {
+  padding: 12px 0 24px;
+}
+
+.template-execution__answer {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.template-execution__status {
+  font-weight: 650;
+  color: #627085;
+}

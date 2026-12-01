@@ -48,9 +48,11 @@ function EvidenceCard({
 export default function SupportingEvidence({
   response,
   targetId,
+  persisted = true,
 }: {
   response: QaResponse;
   targetId?: string;
+  persisted?: boolean;
 }) {
   if (response.status !== 'answered') return null;
 
@@ -72,7 +74,9 @@ export default function SupportingEvidence({
     <section className="supporting-evidence" aria-label="Supporting Evidence">
       <h4>Supporting Evidence</h4>
       <p className="supporting-evidence__note">
-        Representative excerpts saved with this answer.
+        {persisted
+          ? 'Representative excerpts saved with this answer.'
+          : 'Representative excerpts supporting this answer.'}
       </p>
       <div className="review-list__items">
         {evidence.map((review) => (
@@ -87,14 +91,19 @@ export default function SupportingEvidence({
           <p className="supporting-evidence__note">
             Reviews selected as relevant to this answer, including the
             representative evidence above. This is not the complete review
-            dataset or an exhaustive search. Full review text and metadata are
-            saved versions from answer time; availability is checked when
-            history is loaded.
+            dataset or an exhaustive search.{' '}
+            {persisted
+              ? 'Full review text and metadata are saved versions from answer time; availability is checked when history is loaded.'
+              : 'Full review text and metadata are from this run and have not been saved as execution results.'}
           </p>
           <div
             className="review-list__items"
             role="region"
-            aria-label="Saved supporting reviews"
+            aria-label={
+              persisted
+                ? 'Saved supporting reviews'
+                : 'Supporting reviews from this run'
+            }
             tabIndex={0}
           >
             {supportingReviews.map((review) => (

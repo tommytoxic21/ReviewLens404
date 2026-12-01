@@ -25,6 +25,7 @@ import ReviewBrowser from './components/ReviewBrowser';
 import './App.css';
 import ReviewQA from './components/ReviewQA';
 import AnalysisTemplates from './components/AnalysisTemplates';
+import TemplateExecutionPanel from './components/TemplateExecutionPanel';
 
 function Workspace() {
   const { getToken } = useAuth();
@@ -807,6 +808,14 @@ function Workspace() {
               </div>
             </div>
           </section>
+
+          <TemplateExecutionPanel
+            key={`templates-${active.analysisId ?? active.id}`}
+            targetId={active.id}
+            canRun={totalReviewCount > 0}
+            suspended={loading || processing || deletingId !== null}
+            getToken={token}
+          />
 
           <ReviewQA
             key={`qa-${active.id}`}

@@ -1,3 +1,16 @@
+export interface QaHistoryEntry {
+  id: string;
+  analysisTargetId: string;
+  question: string;
+  response: {
+    status: 'answered' | 'insufficient_evidence';
+    answer: string;
+    reviewsUsed: number;
+    totalReviews: number;
+  };
+  createdAt: string;
+}
+
 export interface AnalysisTarget {
   id: string;
   name: string;
@@ -104,12 +117,15 @@ async function request<T>(
       ...init?.headers,
     },
   });
+
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
+
     const bodyRecord =
       body && typeof body === 'object'
         ? (body as Record<string, unknown>)
         : undefined;
+
     const issueMessage =
       bodyRecord && Array.isArray(bodyRecord.issues)
         ? bodyRecord.issues
@@ -123,15 +139,39 @@ async function request<T>(
             )
             .join(' ')
         : '';
+
     const message =
       issueMessage ||
       (bodyRecord && typeof bodyRecord.error === 'string'
         ? bodyRecord.error
         : `Request failed (${response.status}).`);
+
     throw new Error(message);
   }
+
   if (response.status === 204) return undefined as T;
+
   return response.json() as Promise<T>;
+}
+
+// Keep pending Q&A writes separate for each AnalysisTarget.
+const pendingQaWrites = new Map<string, Promise<unknown>>();
+
+function queueQaWrite<T>(
+  targetId: string,
+  write: () => Promise<T>,
+): Promise<T> {
+  const previous = pendingQaWrites.get(targetId) ?? Promise.resolve();
+
+  const current = previous.catch(() => undefined).then(write);
+
+  pendingQaWrites.set(targetId, current);
+
+  return current.finally(() => {
+    if (pendingQaWrites.get(targetId) === current) {
+      pendingQaWrites.delete(targetId);
+    }
+  });
 }
 
 export const targetsApi = {
@@ -140,13 +180,16 @@ export const targetsApi = {
       '/api/analysis-targets',
       token,
     );
+
     return response.targets.map((target) => toAnalysisTarget(target));
   },
+
   listSavedAnalyses: async (token: string): Promise<SavedAnalysis[]> => {
     const response = await request<{ analyses: ApiSavedAnalysis[] }>(
       '/api/analyses',
       token,
     );
+
     return response.analyses.map((analysis) => ({
       id: analysis.id,
       name: analysis.name,
@@ -154,6 +197,7 @@ export const targetsApi = {
       analysisTargetId: analysis.analysisTargetId,
     }));
   },
+
   renameAnalysis: async (
     token: string,
     analysisId: string,
@@ -167,6 +211,7 @@ export const targetsApi = {
         body: JSON.stringify({ name }),
       },
     );
+
     return {
       id: response.analysis.id,
       name: response.analysis.name,
@@ -174,6 +219,7 @@ export const targetsApi = {
       analysisTargetId: response.analysis.analysisTargetId,
     };
   },
+
   saveAsAnalysis: async (
     token: string,
     analysisId: string,
@@ -187,6 +233,7 @@ export const targetsApi = {
         body: JSON.stringify({ name }),
       },
     );
+
     return {
       id: response.analysis.id,
       name: response.analysis.name,
@@ -194,21 +241,25 @@ export const targetsApi = {
       analysisTargetId: response.analysis.analysisTargetId,
     };
   },
+
   get: async (token: string, id: string) => {
     const response = await request<ApiTargetWorkspace>(
       `/api/analysis-targets/${encodeURIComponent(id)}`,
       token,
     );
+
     return {
       ...toAnalysisTarget(response.target, response.latestIngestion),
       reviews: response.reviews ?? [],
     };
   },
+
   getAnalysis: async (token: string, id: string): Promise<AnalysisTarget> => {
     const response = await request<ApiAnalysisWorkspace>(
       `/api/analyses/${encodeURIComponent(id)}/workspace`,
       token,
     );
+
     return {
       ...toAnalysisTarget(response.target, response.latestIngestion),
       analysisId: response.analysis.id,
@@ -218,6 +269,7 @@ export const targetsApi = {
       reviews: response.reviews ?? [],
     };
   },
+
   create: async (token: string, data: NewAnalysisTarget) => {
     const response = await request<{ target: ApiAnalysisTarget }>(
       '/api/analysis-targets',
@@ -231,6 +283,7 @@ export const targetsApi = {
         }),
       },
     );
+
     const saved = await request<{ analysis: ApiSavedAnalysis }>(
       '/api/analyses',
       token,
@@ -242,6 +295,7 @@ export const targetsApi = {
         }),
       },
     );
+
     return {
       target: toAnalysisTarget(response.target),
       analysis: {
@@ -252,11 +306,13 @@ export const targetsApi = {
       },
     };
   },
+
   remove: (token: string, id: string) =>
     request<void>(`/api/analysis-targets/${encodeURIComponent(id)}`, token, {
       method: 'DELETE',
       body: JSON.stringify({}),
     }),
+
   ingest: (token: string, id: string) =>
     request<IngestionResult>(
       `/api/analysis-targets/${encodeURIComponent(id)}/ingestions`,
@@ -266,16 +322,52 @@ export const targetsApi = {
         body: JSON.stringify({}),
       },
     ),
-  ask: async (token: string, targetId: string, question: string) => {
-    const response = await request<{ answer: string }>(
+
+  listQaHistory: async (
+    token: string,
+    targetId: string,
+  ): Promise<QaHistoryEntry[]> => {
+    const pendingWrite = pendingQaWrites.get(targetId);
+
+    if (pendingWrite) {
+      await pendingWrite.catch(() => undefined);
+    }
+
+    const response = await request<{ history: QaHistoryEntry[] }>(
       `/api/analysis-targets/${encodeURIComponent(targetId)}/questions`,
       token,
       {
-        method: 'POST',
-        body: JSON.stringify({ question }),
+        method: 'GET',
+        cache: 'no-store',
       },
     );
 
-    return response.answer;
+    return response.history;
   },
+
+  ask: (token: string, targetId: string, question: string): Promise<string> =>
+    queueQaWrite(targetId, async () => {
+      const response = await request<{ answer: string }>(
+        `/api/analysis-targets/${encodeURIComponent(targetId)}/questions`,
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({ question }),
+        },
+      );
+
+      return response.answer;
+    }),
+
+  clearQaHistory: (token: string, targetId: string): Promise<void> =>
+    queueQaWrite(targetId, () =>
+      request<void>(
+        `/api/analysis-targets/${encodeURIComponent(targetId)}/questions`,
+        token,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({}),
+        },
+      ),
+    ),
 };

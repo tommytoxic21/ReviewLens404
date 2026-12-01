@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   SignedIn,
   SignedOut,
@@ -29,7 +35,7 @@ function Workspace() {
   const [showForm, setShowForm] = useState(false);
   const targetRequestId = useRef(0);
   const activeRef = useRef(active);
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeRef.current = active;
   }, [active]);
 
@@ -47,6 +53,14 @@ function Workspace() {
       throw new Error('Your session has expired. Please sign in again.');
     return value;
   }, [getToken]);
+
+  const activeTargetId = active?.id;
+
+  const loadQaHistory = useCallback(async () => {
+    if (!activeTargetId) return [];
+
+    return targetsApi.listQaHistory(await token(), activeTargetId);
+  }, [activeTargetId, token]);
 
   const openTarget = useCallback(
     async (id: string, fallbackPath?: string) => {
@@ -712,27 +726,18 @@ function Workspace() {
             </div>
           </section>
 
-          {reviewCount > 0 ? (
-            <ReviewQA
-              key={`qa-${active.id}`}
-              targetName={active.name}
-              onAsk={async (question) =>
-                targetsApi.ask(await token(), active.id, question)
-              }
-            />
-          ) : (
-            <section
-              className="panel review-qa"
-              aria-label="ReviewLens unavailable"
-            >
-              <h2>Ask ReviewLens</h2>
-              <p>No reviews have been ingested for {active.name}.</p>
-              <p className="muted">
-                Use <strong>Import reviews</strong> above to complete ingestion
-                before asking ReviewLens questions.
-              </p>
-            </section>
-          )}
+          <ReviewQA
+            key={`qa-${active.id}`}
+            targetName={active.name}
+            canAsk={reviewCount > 0}
+            onLoadHistory={loadQaHistory}
+            onClearHistory={async () =>
+              targetsApi.clearQaHistory(await token(), active.id)
+            }
+            onAsk={async (question) =>
+              targetsApi.ask(await token(), active.id, question)
+            }
+          />
 
           <ReviewsList
             key={`reviews-${active.id}`}

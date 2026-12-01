@@ -1,3 +1,4 @@
+import type { ReviewQaResult } from '../qa/openAiReviewQa.js';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -129,7 +130,43 @@ export const savedAnalyses = pgTable(
   ],
 );
 
+export const qaHistory = pgTable(
+  'qa_history',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    analysisTargetId: uuid('analysis_target_id')
+      .notNull()
+      .references(() => analysisTargets.id, { onDelete: 'cascade' }),
+    question: text('question').notNull(),
+    response: jsonb('response')
+      .$type<
+        ReviewQaResult & {
+          reviewsUsed: number;
+          totalReviews: number;
+        }
+      >()
+      .notNull(),
+    createdAt: timestamp('created_at', {
+      withTimezone: true,
+      mode: 'date',
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('qa_history_target_created_at_idx').on(
+      table.analysisTargetId,
+      table.createdAt,
+    ),
+    check(
+      'qa_history_question_valid',
+      sql`length(btrim(${table.question})) BETWEEN 1 AND 500`,
+    ),
+  ],
+);
+
 export type AnalysisTarget = typeof analysisTargets.$inferSelect;
 export type Review = typeof reviews.$inferSelect;
 export type IngestionAttempt = typeof ingestionAttempts.$inferSelect;
 export type SavedAnalysis = typeof savedAnalyses.$inferSelect;
+export type QaHistory = typeof qaHistory.$inferSelect;

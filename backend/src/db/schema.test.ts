@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { analysisTargets, savedAnalyses } from './schema.js';
+import { analysisTargets, savedAnalyses, qaHistory } from './schema.js';
 
 describe('saved analysis database schema', () => {
   it('associates saved analyses with their target and enforces the name check', () => {
@@ -18,6 +18,44 @@ describe('saved analysis database schema', () => {
         'saved_analyses_owner_id_idx',
         'saved_analyses_target_id_idx',
       ]),
+    );
+  });
+});
+
+describe('S3-006 Q&A history database schema', () => {
+  it('defines the required history columns, target relationship, constraint, and index', () => {
+    const config = getTableConfig(qaHistory);
+
+    expect(config.name).toBe('qa_history');
+
+    expect(config.columns.map((column) => column.name)).toEqual([
+      'id',
+      'analysis_target_id',
+      'question',
+      'response',
+      'created_at',
+    ]);
+
+    expect(config.columns.every((column) => column.notNull)).toBe(true);
+
+    const targetForeignKey = config.foreignKeys.find((foreignKey) =>
+      foreignKey.reference().columns.includes(qaHistory.analysisTargetId),
+    );
+
+    expect(targetForeignKey?.reference().foreignTable).toBe(analysisTargets);
+
+    expect(targetForeignKey?.reference().foreignColumns).toEqual([
+      analysisTargets.id,
+    ]);
+
+    expect(targetForeignKey?.onDelete).toBe('cascade');
+
+    expect(
+      config.checks.some((check) => check.name === 'qa_history_question_valid'),
+    ).toBe(true);
+
+    expect(config.indexes.map((index) => index.config.name)).toContain(
+      'qa_history_target_created_at_idx',
     );
   });
 });

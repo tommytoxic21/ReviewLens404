@@ -28,7 +28,13 @@ import {
   createDatabaseConnection,
   type DatabaseConnection,
 } from '../db/client.js';
-import { analysisTargets, reviews } from '../db/schema.js';
+import {
+  analysisTargets,
+  reviews,
+  qaHistory,
+  ingestionAttempts,
+  savedAnalyses,
+} from '../db/schema.js';
 import { ReviewQaError } from './qaService.js';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -56,6 +62,7 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
       migrationsFolder: resolve(process.cwd(), 'drizzle'),
     });
   });
+
   beforeEach(async () => {
     await connection.db.delete(analysisTargets);
     answer.mockReset();
@@ -132,9 +139,11 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     );
     await app.ready();
   });
+
   afterEach(async () => {
     await app.close();
   });
+
   afterAll(async () => {
     await connection.db.delete(analysisTargets);
     await connection.close();
@@ -415,6 +424,7 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
       url: `/api/analysis-targets/${firstTargetId}`,
       headers: owner,
     });
+    expect(workspace.statusCode).toBe(200);
     expect(workspace.json().latestIngestion.status).toBe('failed');
     expect(workspace.json().reviews).toHaveLength(1);
     const response = await ask(firstTargetId);
@@ -456,5 +466,555 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
       error: 'The AI service could not answer the question right now.',
     });
     expect(answer).toHaveBeenCalledOnce();
+  });
+
+  it('S3-006: persists multiple questions and their complete responses', async () => {
+    const first = await ask(firstTargetId);
+    expect(first.statusCode).toBe(200);
+
+    const second = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+      payload: { question: 'How is the service?' },
+    });
+
+    expect(second.statusCode).toBe(200);
+
+    const history = await connection.db.select().from(qaHistory);
+
+    expect(history).toHaveLength(2);
+
+    expect(history).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          analysisTargetId: firstTargetId,
+          question: 'What do reviews say?',
+          response: first.json(),
+          createdAt: expect.any(Date),
+        }),
+        expect.objectContaining({
+          analysisTargetId: firstTargetId,
+          question: 'How is the service?',
+          response: second.json(),
+          createdAt: expect.any(Date),
+        }),
+      ]),
+    );
+
+    expect(history[0]!.id).not.toBe(history[1]!.id);
+  });
+
+  it('S3-006: persists responses under the correct analysis targets', async () => {
+    const first = await ask(firstTargetId);
+    const second = await ask(secondTargetId);
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+
+    const history = await connection.db.select().from(qaHistory);
+
+    expect(history).toHaveLength(2);
+
+    const firstHistory = history.find(
+      (record) => record.analysisTargetId === firstTargetId,
+    );
+
+    const secondHistory = history.find(
+      (record) => record.analysisTargetId === secondTargetId,
+    );
+
+    expect(firstHistory?.response).toEqual(first.json());
+    expect(secondHistory?.response).toEqual(second.json());
+
+    expect(firstHistory?.response.answer).toContain('battery life complaint');
+
+    expect(secondHistory?.response.answer).toContain(
+      'friendly customer service',
+    );
+
+    expect(firstHistory?.response.answer).not.toContain(
+      'friendly customer service',
+    );
+
+    expect(secondHistory?.response.answer).not.toContain(
+      'battery life complaint',
+    );
+  });
+
+  it('S3-006: does not persist unauthorized or invalid questions', async () => {
+    const unauthorized = await ask(firstTargetId, stranger);
+
+    expect(unauthorized.statusCode).toBe(404);
+
+    const unauthenticated = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      payload: { question: 'How is the service?' },
+    });
+
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const invalid = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+      payload: { question: '   ' },
+    });
+
+    expect(invalid.statusCode).toBe(400);
+
+    const history = await connection.db.select().from(qaHistory);
+
+    expect(history).toEqual([]);
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('S3-006: persists insufficient-evidence responses', async () => {
+    answer.mockResolvedValue({
+      status: 'insufficient_evidence',
+      answer: 'Reviews do not mention parking safety.',
+    });
+
+    const response = await ask(firstTargetId);
+
+    expect(response.statusCode).toBe(200);
+
+    const history = await connection.db.select().from(qaHistory);
+
+    expect(history).toHaveLength(1);
+
+    expect(history[0]).toMatchObject({
+      analysisTargetId: firstTargetId,
+      question: 'What do reviews say?',
+      response: {
+        status: 'insufficient_evidence',
+        answer: 'Reviews do not mention parking safety.',
+        reviewsUsed: 1,
+        totalReviews: 1,
+      },
+    });
+
+    expect(history[0]!.response).toEqual(response.json());
+  });
+
+  it('S3-006: preserves existing history without inserting failed AI responses', async () => {
+    const successful = await ask(firstTargetId);
+
+    expect(successful.statusCode).toBe(200);
+
+    const beforeFailure = await connection.db.select().from(qaHistory);
+
+    expect(beforeFailure).toHaveLength(1);
+
+    answer.mockRejectedValue(new ReviewQaError('AI service unavailable.', 502));
+
+    const failed = await ask(firstTargetId);
+
+    expect(failed.statusCode).toBe(502);
+
+    const afterFailure = await connection.db.select().from(qaHistory);
+
+    expect(afterFailure).toEqual(beforeFailure);
+  });
+
+  it('S3-007: restores Q&A history in chronological order', async () => {
+    const response = {
+      status: 'answered' as const,
+      answer: 'Example review response.',
+      reviewsUsed: 1,
+      totalReviews: 1,
+    };
+
+    await connection.db.insert(qaHistory).values([
+      {
+        analysisTargetId: firstTargetId,
+        question: 'Third question',
+        response,
+        createdAt: new Date('2026-12-01T10:03:00Z'),
+      },
+      {
+        analysisTargetId: firstTargetId,
+        question: 'First question',
+        response,
+        createdAt: new Date('2026-12-01T10:01:00Z'),
+      },
+      {
+        analysisTargetId: firstTargetId,
+        question: 'Second question',
+        response,
+        createdAt: new Date('2026-12-01T10:02:00Z'),
+      },
+    ]);
+
+    const result = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(result.statusCode).toBe(200);
+
+    const history = result.json().history;
+
+    expect(history).toHaveLength(3);
+
+    expect(
+      history.map((record: { question: string }) => record.question),
+    ).toEqual(['First question', 'Second question', 'Third question']);
+
+    expect(history[0]).toMatchObject({
+      analysisTargetId: firstTargetId,
+      question: 'First question',
+      response,
+      createdAt: '2026-12-01T10:01:00.000Z',
+    });
+
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('S3-007: restores only the selected target history when switching A to B and back to A', async () => {
+    const first = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+      payload: { question: 'What about battery life?' },
+    });
+
+    const second = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${secondTargetId}/questions`,
+      headers: owner,
+      payload: { question: 'How is customer service?' },
+    });
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+
+    const firstHistory = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    const secondHistory = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${secondTargetId}/questions`,
+      headers: owner,
+    });
+
+    const restoredFirstHistory = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(firstHistory.statusCode).toBe(200);
+    expect(secondHistory.statusCode).toBe(200);
+    expect(restoredFirstHistory.statusCode).toBe(200);
+
+    expect(firstHistory.json().history).toHaveLength(1);
+    expect(secondHistory.json().history).toHaveLength(1);
+
+    expect(firstHistory.json().history[0]).toMatchObject({
+      analysisTargetId: firstTargetId,
+      question: 'What about battery life?',
+      response: first.json(),
+    });
+
+    expect(secondHistory.json().history[0]).toMatchObject({
+      analysisTargetId: secondTargetId,
+      question: 'How is customer service?',
+      response: second.json(),
+    });
+
+    expect(firstHistory.body).not.toContain('How is customer service?');
+
+    expect(secondHistory.body).not.toContain('What about battery life?');
+
+    expect(restoredFirstHistory.json()).toEqual(firstHistory.json());
+
+    expect(answer).toHaveBeenCalledTimes(2);
+  });
+
+  it('S3-007: returns empty history for an owned target without saved questions', async () => {
+    const result = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toEqual({ history: [] });
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('S3-007: prevents unauthenticated and cross-user history access', async () => {
+    const saved = await ask(firstTargetId);
+    expect(saved.statusCode).toBe(200);
+
+    const unauthorized = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: stranger,
+    });
+
+    const nonexistent = await app.inject({
+      method: 'GET',
+      url: '/api/analysis-targets/00000000-0000-4000-8000-000000000000/questions',
+      headers: stranger,
+    });
+
+    const unauthenticated = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+    });
+
+    expect(unauthorized.statusCode).toBe(404);
+    expect(nonexistent.statusCode).toBe(404);
+    expect(unauthenticated.statusCode).toBe(401);
+
+    expect(unauthorized.json()).toEqual(nonexistent.json());
+
+    expect(unauthorized.json()).not.toHaveProperty('history');
+    expect(unauthenticated.json()).not.toHaveProperty('history');
+
+    expect(unauthorized.body).not.toContain('Unique battery life complaint');
+
+    expect(answer).toHaveBeenCalledOnce();
+  });
+
+  it('S3-007: rejects invalid target identifiers when retrieving history', async () => {
+    const result = await app.inject({
+      method: 'GET',
+      url: '/api/analysis-targets/invalid-id/questions',
+      headers: owner,
+    });
+
+    expect(result.statusCode).toBe(400);
+
+    expect(result.json()).toEqual({
+      error: 'Analysis target ID is invalid.',
+    });
+
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('S3-008: permanently clears the selected target Q&A history', async () => {
+    const first = await ask(firstTargetId);
+    const second = await ask(firstTargetId);
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+
+    const before = await connection.db.select().from(qaHistory);
+
+    expect(before).toHaveLength(2);
+
+    const cleared = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(cleared.statusCode).toBe(204);
+    expect(cleared.body).toBe('');
+
+    const after = await connection.db.select().from(qaHistory);
+
+    expect(after).toEqual([]);
+
+    const restored = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json()).toEqual({ history: [] });
+
+    expect(answer).toHaveBeenCalledTimes(2);
+  });
+
+  it('S3-008: preserves history belonging to other targets and users', async () => {
+    expect((await ask(firstTargetId)).statusCode).toBe(200);
+    expect((await ask(secondTargetId)).statusCode).toBe(200);
+
+    expect((await ask(strangersTargetId, stranger)).statusCode).toBe(200);
+
+    const before = await connection.db.select().from(qaHistory);
+
+    expect(before).toHaveLength(3);
+
+    const cleared = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(cleared.statusCode).toBe(204);
+
+    const after = await connection.db.select().from(qaHistory);
+
+    expect(after).toHaveLength(2);
+
+    const remaining = before.filter(
+      (record) => record.analysisTargetId !== firstTargetId,
+    );
+
+    expect(after).toEqual(expect.arrayContaining(remaining));
+
+    expect(
+      after.some((record) => record.analysisTargetId === firstTargetId),
+    ).toBe(false);
+  });
+
+  it('S3-008: preserves targets, reviews, saved analyses, and ingestion history', async () => {
+    await connection.db.insert(savedAnalyses).values({
+      ownerId: 'user-qa-owner',
+      name: 'Saved Coffee Analysis',
+      sourceUrl: 'https://maps.google.com/a',
+      analysisTargetId: firstTargetId,
+    });
+
+    reviewSource.fetchReviews.mockResolvedValue([
+      {
+        sourceReviewId: 'clear-history-test-review',
+        reviewText: 'Customers appreciate the coffee.',
+        rating: 5,
+      },
+    ]);
+
+    const ingestion = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/ingestions`,
+      headers: owner,
+      payload: {},
+    });
+
+    expect(ingestion.statusCode).toBe(201);
+
+    expect((await ask(firstTargetId)).statusCode).toBe(200);
+
+    const targetsBefore = await connection.db.select().from(analysisTargets);
+
+    const reviewsBefore = await connection.db.select().from(reviews);
+
+    const analysesBefore = await connection.db.select().from(savedAnalyses);
+
+    const ingestionsBefore = await connection.db
+      .select()
+      .from(ingestionAttempts);
+
+    expect(analysesBefore).toHaveLength(1);
+    expect(ingestionsBefore).toHaveLength(1);
+
+    const cleared = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+
+    expect(cleared.statusCode).toBe(204);
+
+    const targetsAfter = await connection.db.select().from(analysisTargets);
+
+    const reviewsAfter = await connection.db.select().from(reviews);
+
+    const analysesAfter = await connection.db.select().from(savedAnalyses);
+
+    const ingestionsAfter = await connection.db
+      .select()
+      .from(ingestionAttempts);
+
+    expect(targetsAfter).toHaveLength(targetsBefore.length);
+    expect(targetsAfter).toEqual(expect.arrayContaining(targetsBefore));
+
+    expect(reviewsAfter).toHaveLength(reviewsBefore.length);
+    expect(reviewsAfter).toEqual(expect.arrayContaining(reviewsBefore));
+
+    expect(analysesAfter).toEqual(analysesBefore);
+    expect(ingestionsAfter).toEqual(ingestionsBefore);
+
+    const historyAfter = await connection.db.select().from(qaHistory);
+
+    expect(historyAfter).toEqual([]);
+  });
+
+  it('S3-008: rejects unauthorized and invalid history deletion requests', async () => {
+    expect((await ask(firstTargetId)).statusCode).toBe(200);
+
+    const before = await connection.db.select().from(qaHistory);
+
+    const unauthorized = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: stranger,
+    });
+
+    const unauthenticated = await app.inject({
+      method: 'DELETE',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+    });
+
+    const nonexistent = await app.inject({
+      method: 'DELETE',
+      url: '/api/analysis-targets/00000000-0000-4000-8000-000000000000/questions',
+      headers: owner,
+    });
+
+    const invalid = await app.inject({
+      method: 'DELETE',
+      url: '/api/analysis-targets/invalid-id/questions',
+      headers: owner,
+    });
+
+    expect(unauthorized.statusCode).toBe(404);
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(nonexistent.statusCode).toBe(404);
+    expect(invalid.statusCode).toBe(400);
+
+    const after = await connection.db.select().from(qaHistory);
+
+    expect(after).toEqual(before);
+  });
+
+  it('S3-008: supports repeated clearing and allows new questions afterward', async () => {
+    expect((await ask(firstTargetId)).statusCode).toBe(200);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cleared = await app.inject({
+        method: 'DELETE',
+        url: `/api/analysis-targets/${firstTargetId}/questions`,
+        headers: owner,
+      });
+
+      expect(cleared.statusCode).toBe(204);
+    }
+
+    const emptyHistory = await connection.db.select().from(qaHistory);
+
+    expect(emptyHistory).toEqual([]);
+
+    const newQuestion = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+      payload: {
+        question: 'What are the main strengths?',
+      },
+    });
+
+    expect(newQuestion.statusCode).toBe(200);
+
+    const newHistory = await connection.db.select().from(qaHistory);
+
+    expect(newHistory).toHaveLength(1);
+
+    expect(newHistory[0]).toMatchObject({
+      analysisTargetId: firstTargetId,
+      question: 'What are the main strengths?',
+      response: newQuestion.json(),
+    });
   });
 });

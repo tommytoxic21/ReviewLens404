@@ -399,11 +399,22 @@ function Workspace() {
     try {
       const result = await targetsApi.ingest(await token(), targetId);
       if (isCurrentTarget()) {
-        setNotice(
-          result.attempt.savedCount === 0
-            ? 'No additional reviews were available to import.'
-            : 'Review ingestion completed successfully.',
-        );
+        // The response includes the *accumulated* dataset, not just the
+        // current provider page. Older server responses still work.
+        if (result.dataset) {
+          const added = result.attempt.savedCount ?? 0;
+          const updated = result.updatedCount ?? 0;
+          setNotice(
+            `Reviews refreshed: ${added} new, ${updated} updated. ` +
+              `${result.dataset.reviewCount} total saved reviews.`,
+          );
+        } else {
+          setNotice(
+            result.attempt.savedCount === 0
+              ? 'No additional reviews were available to import.'
+              : 'Review ingestion completed successfully.',
+          );
+        }
         if (analysisId) await openAnalysis(analysisId);
         else await openTarget(targetId);
       }
@@ -527,6 +538,7 @@ function Workspace() {
               <button
                 type="button"
                 className="button primary"
+                title="Import new reviews and safely refresh already saved ones"
                 disabled={processing || deletingId !== null}
                 onClick={() => void ingest()}
               >
@@ -641,6 +653,8 @@ function Workspace() {
             {active.ingestionError && (
               <p className="dashboard-ingestion-error" role="alert">
                 Last import: {active.ingestionError}
+                {totalReviewCount > 0 &&
+                  ' Your previously saved reviews remain available.'}
               </p>
             )}
             <div className="dashboard-metrics">

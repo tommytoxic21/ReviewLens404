@@ -177,6 +177,108 @@ describe('protected ReviewLens API', () => {
     });
   });
 
+  it('S3-009–012: refresh keeps cumulative reviews and failed refresh cannot corrupt them', async () => {
+    const headers = { 'x-test-user': 'refresh_api_owner' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/analysis-targets',
+      headers,
+      payload: {
+        entityName: 'Cumulative Cafe',
+        platform: 'google',
+        sourceUrl: 'https://www.google.com/maps/place/Cumulative+Cafe',
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const targetId = created.json<{ target: { id: string } }>().target.id;
+    const analysis = await app.inject({
+      method: 'POST',
+      url: '/api/analyses',
+      headers,
+      payload: { name: 'My cafe', analysisTargetId: targetId },
+    });
+    expect(analysis.statusCode).toBe(201);
+    const analysisId = analysis.json<{ analysis: { id: string } }>().analysis
+      .id;
+
+    reviewSource.fetchReviews
+      .mockResolvedValueOnce([
+        { sourceReviewId: 'a', reviewText: 'Original A', rating: 4 },
+        { sourceReviewId: 'b', reviewText: 'Original B', rating: 5 },
+      ])
+      .mockResolvedValueOnce([
+        { sourceReviewId: 'a', reviewText: 'Updated A', rating: 5 },
+        { sourceReviewId: 'c', reviewText: 'New C', rating: 3 },
+      ])
+      .mockRejectedValueOnce(new Error('Temporary provider failure'));
+
+    const refresh = () =>
+      app.inject({
+        method: 'POST',
+        url: `/api/analysis-targets/${targetId}/ingestions`,
+        headers,
+        payload: {},
+      });
+    expect((await refresh()).statusCode).toBe(201);
+    const refreshed = await refresh();
+    expect(refreshed.statusCode).toBe(201);
+    expect(refreshed.json()).toMatchObject({
+      attempt: { status: 'succeeded', savedCount: 1 },
+      updatedCount: 1,
+      dataset: { reviewCount: 3 },
+    });
+    const workspaceUrl = `/api/analyses/${analysisId}/workspace`;
+    const current = await app.inject({
+      method: 'GET',
+      url: workspaceUrl,
+      headers,
+    });
+    expect(current.statusCode).toBe(200);
+    expect(current.json()).toMatchObject({
+      reviewCount: 3,
+      averageRating: 13 / 3,
+    });
+    expect(current.json().reviews).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceReviewId: 'a',
+          reviewText: 'Updated A',
+          rating: 5,
+        }),
+        expect.objectContaining({
+          sourceReviewId: 'b',
+          reviewText: 'Original B',
+          rating: 5,
+        }),
+        expect.objectContaining({
+          sourceReviewId: 'c',
+          reviewText: 'New C',
+          rating: 3,
+        }),
+      ]),
+    );
+    const failed = await refresh();
+    expect(failed.statusCode).toBe(422);
+    const stillCurrent = await app.inject({
+      method: 'GET',
+      url: workspaceUrl,
+      headers,
+    });
+    expect(stillCurrent.json().reviews).toEqual(current.json().reviews);
+    expect(stillCurrent.json()).toMatchObject({
+      reviewCount: 3,
+      latestIngestion: { status: 'failed' },
+    });
+    const otherUser = await app.inject({
+      method: 'POST',
+      url: `/api/analysis-targets/${targetId}/ingestions`,
+      headers: { 'x-test-user': 'someone_else' },
+      payload: {},
+    });
+    expect(otherUser.statusCode).toBe(404);
+    expect(reviewSource.fetchReviews).toHaveBeenCalledTimes(3);
+  });
+
   it('deletes an owned place and cascades to its reviews and ingestion history', async () => {
     const createResponse = await app.inject({
       method: 'POST',

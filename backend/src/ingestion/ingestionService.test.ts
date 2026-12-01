@@ -209,6 +209,187 @@ describe('review ingestion ownership and result state', () => {
     ).toHaveLength(1);
   });
 
+  it('S3-009/010: refresh merges new and updated reviews while keeping missing earlier reviews', async () => {
+    const owner = { userId: 'refresh_owner' };
+    const target = await createAnalysisTarget(connection.db, owner, {
+      entityName: 'Refreshable Cafe',
+      platform: 'google',
+      sourceUrl: 'https://www.google.com/maps/place/Refreshable+Cafe',
+    });
+    const source = {
+      fetchReviews: vi
+        .fn()
+        .mockResolvedValueOnce([
+          { sourceReviewId: 'old-a', reviewText: 'Good coffee.', rating: 4 },
+          { sourceReviewId: 'old-b', reviewText: 'Good food.', rating: 5 },
+        ])
+        .mockResolvedValueOnce([
+          {
+            sourceReviewId: 'old-a',
+            reviewText: 'Excellent coffee now.',
+            rating: 5,
+          },
+          {
+            sourceReviewId: 'new-c',
+            reviewText: 'New outdoor seating.',
+            rating: 3,
+          },
+          // A duplicate returned twice in the same partial provider batch.
+          {
+            sourceReviewId: 'new-c',
+            reviewText: 'New outdoor seating.',
+            rating: 3,
+          },
+        ]),
+    };
+    await ingestReviewsForOwnedTarget(connection.db, source, owner, target.id);
+    const first = await listReviewsForOwnedTarget(
+      connection.db,
+      owner,
+      target.id,
+    );
+    const firstA = first.find((row) => row.sourceReviewId === 'old-a');
+    const refreshed = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+    const current = await listReviewsForOwnedTarget(
+      connection.db,
+      owner,
+      target.id,
+    );
+
+    expect(refreshed.attempt).toMatchObject({
+      status: 'succeeded',
+      savedCount: 1,
+      receivedCount: 3,
+    });
+    expect(refreshed.updatedCount).toBe(1);
+    expect(refreshed.dataset.reviewCount).toBe(3);
+    expect(refreshed.dataset.averageRating).toBeCloseTo(13 / 3);
+    expect(current).toHaveLength(3);
+    expect(current.find((row) => row.sourceReviewId === 'old-a')).toMatchObject(
+      {
+        id: firstA?.id,
+        text: 'Excellent coffee now.',
+        rating: 5,
+      },
+    );
+    expect(current.find((row) => row.sourceReviewId === 'old-b')).toMatchObject(
+      {
+        text: 'Good food.',
+        rating: 5,
+      },
+    );
+    expect(source.fetchReviews).toHaveBeenNthCalledWith(
+      2,
+      target,
+      new Set(['old-a', 'old-b']),
+    );
+  });
+
+  it('S3-011: deduplicates repeated ID-less reviews on every refresh', async () => {
+    const owner = { userId: 'fallback_owner' };
+    const target = await createAnalysisTarget(connection.db, owner, {
+      entityName: 'Identityless Cafe',
+      platform: 'google',
+      sourceUrl: 'https://www.google.com/maps/place/Identityless+Cafe',
+    });
+    const withoutId = {
+      reviewText: 'A welcoming place.',
+      rating: 4,
+      reviewerName: 'Sam',
+    };
+    const source = {
+      fetchReviews: vi.fn().mockResolvedValue([withoutId, withoutId]),
+    };
+    const first = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+    const second = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+    const saved = await listReviewsForOwnedTarget(
+      connection.db,
+      owner,
+      target.id,
+    );
+    expect(first.attempt.savedCount).toBe(1);
+    expect(second.attempt.savedCount).toBe(0);
+    expect(second.updatedCount).toBe(0);
+    expect(second.dataset.reviewCount).toBe(1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.sourceReviewId).toMatch(/^fallback:/);
+  });
+
+  it('S3-012: failed refresh records failure and leaves all last known-good rows unchanged', async () => {
+    const owner = { userId: 'last_good_owner' };
+    const target = await createAnalysisTarget(connection.db, owner, {
+      entityName: 'Stable Cafe',
+      platform: 'google',
+      sourceUrl: 'https://www.google.com/maps/place/Stable+Cafe',
+    });
+    const source = {
+      fetchReviews: vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            sourceReviewId: 'one',
+            reviewText: 'Preserve this review.',
+            rating: 4,
+          },
+        ])
+        .mockRejectedValueOnce(new ReviewSourceError('Provider unavailable.'))
+        .mockResolvedValueOnce([
+          { sourceReviewId: 'invalid', reviewText: '', rating: 2 },
+        ]),
+    };
+    await ingestReviewsForOwnedTarget(connection.db, source, owner, target.id);
+    const snapshot = await listReviewsForOwnedTarget(
+      connection.db,
+      owner,
+      target.id,
+    );
+    await expect(
+      ingestReviewsForOwnedTarget(connection.db, source, owner, target.id),
+    ).rejects.toThrow('Provider unavailable.');
+    expect(
+      (
+        await getLatestIngestionAttemptForOwnedTarget(
+          connection.db,
+          owner,
+          target.id,
+        )
+      )?.status,
+    ).toBe('failed');
+    expect(
+      await listReviewsForOwnedTarget(connection.db, owner, target.id),
+    ).toEqual(snapshot);
+    await expect(
+      ingestReviewsForOwnedTarget(connection.db, source, owner, target.id),
+    ).rejects.toBeInstanceOf(IngestionError);
+    expect(
+      await listReviewsForOwnedTarget(connection.db, owner, target.id),
+    ).toEqual(snapshot);
+    expect(
+      (
+        await getLatestIngestionAttemptForOwnedTarget(
+          connection.db,
+          owner,
+          target.id,
+        )
+      )?.status,
+    ).toBe('failed');
+  });
+
   it('denies cross-user review reads and ingestion before calling the source', async () => {
     const ownerA = { userId: 'user_owner_a' };
     const ownerB = { userId: 'user_owner_b' };

@@ -52,6 +52,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       answer: 'Several reviews mention slow service.',
       reviewsUsed: 1,
       totalReviews: 2,
+      evidence: evidence.reviews,
     };
 
     await expect(

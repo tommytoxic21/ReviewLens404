@@ -54,6 +54,7 @@ describe('saved analysis API', () => {
   const qaModel: ReviewQaModel = {
     answer: vi.fn(async (_question, context) => ({
       status: 'answered',
+      supportingReviewIds: context.reviews.map((review) => review.id),
       answer: `${context.targetName}: ${context.reviews.length} reviews`,
     })),
   };

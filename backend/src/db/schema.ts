@@ -148,6 +148,12 @@ export const qaHistory = pgTable(
             rating: number;
             text: string;
             reviewedAt: string | null;
+            // Optional for history saved before S3-013. New responses always
+            // include these persisted identity/metadata fields (nullable where absent).
+            analysisTargetId?: string;
+            sourceReviewId?: string | null;
+            reviewerName?: string | null;
+            reviewUrl?: string | null;
           }[];
         }
       >()

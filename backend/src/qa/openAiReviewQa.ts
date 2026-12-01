@@ -6,8 +6,17 @@ export type ReviewQaResult = {
   answer: string;
 };
 
+export type ReviewQaModelResult = ReviewQaResult & {
+  supportingReviewIds: string[];
+};
+
+export const MAX_SUPPORTING_REVIEWS = 5;
+
 export interface ReviewQaModel {
-  answer(question: string, context: ReviewContext): Promise<ReviewQaResult>;
+  answer(
+    question: string,
+    context: ReviewContext,
+  ): Promise<ReviewQaModelResult>;
 }
 
 const INSUFFICIENT_EVIDENCE_MESSAGE =
@@ -34,6 +43,10 @@ If the question is unrelated to the active target, or requests analysis of anoth
 Apply this scope boundary to both direct and indirect requests, including unnamed competitors, other branches, and comparisons. A reference to another platform in review text does not constitute review data from that platform.
 Answer comparisons only when the supplied review evidence supports the requested comparison. Attribute comparative statements to the reviewers who made them and describe their limits; do not present them as an independent analysis of another entity or platform.
 If the evidence is mixed or limited, describe the uncertainty explicitly instead of guessing.
+For an answered response, select two to five distinct representative reviews that directly support the answer and return their exact persisted IDs in supportingReviewIds, in order of relevance. Include differing perspectives when the answer describes mixed evidence.
+Use only IDs from reviewSubset. If only one review supports the answer, return only that ID; never add unrelated reviews to meet a quota. If no supplied reviews support an answer, use status "insufficient_evidence" and an empty supportingReviewIds array.
+For every insufficient_evidence response, return an empty supportingReviewIds array.
+Paraphrase the analysis in answer. Do not generate evidence excerpts or reviewer metadata; the server retrieves those from persisted reviews using your selected IDs.
 Return only the requested JSON object.`;
 
 interface ResponseOutput {
@@ -57,7 +70,7 @@ export class OpenAiReviewQa implements ReviewQaModel {
   async answer(
     question: string,
     context: ReviewContext,
-  ): Promise<ReviewQaResult> {
+  ): Promise<ReviewQaModelResult> {
     let response: Response;
     try {
       response = await this.transport('https://api.openai.com/v1/responses', {
@@ -91,13 +104,18 @@ export class OpenAiReviewQa implements ReviewQaModel {
               schema: {
                 type: 'object',
                 additionalProperties: false,
-                required: ['status', 'answer'],
+                required: ['status', 'answer', 'supportingReviewIds'],
                 properties: {
                   status: {
                     type: 'string',
                     enum: ['answered', 'insufficient_evidence'],
                   },
                   answer: { type: 'string' },
+                  supportingReviewIds: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    maxItems: MAX_SUPPORTING_REVIEWS,
+                  },
                 },
               },
             },
@@ -163,7 +181,10 @@ export class OpenAiReviewQa implements ReviewQaModel {
       !('answer' in parsed) ||
       (parsed.status !== 'answered' &&
         parsed.status !== 'insufficient_evidence') ||
-      typeof parsed.answer !== 'string'
+      typeof parsed.answer !== 'string' ||
+      !('supportingReviewIds' in parsed) ||
+      !Array.isArray(parsed.supportingReviewIds) ||
+      !parsed.supportingReviewIds.every((id) => typeof id === 'string')
     ) {
       throw new ReviewQaError(
         'The AI service returned an invalid response.',
@@ -179,6 +200,7 @@ export class OpenAiReviewQa implements ReviewQaModel {
     return {
       status: parsed.status,
       answer: answer || INSUFFICIENT_EVIDENCE_MESSAGE,
+      supportingReviewIds: parsed.supportingReviewIds,
     };
   }
 }

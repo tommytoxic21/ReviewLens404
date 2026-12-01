@@ -14,6 +14,18 @@ const entry: QaHistoryEntry = {
     answer: 'Customers praise the friendly staff.',
     reviewsUsed: 20,
     totalReviews: 20,
+    evidence: [
+      {
+        id: 'review-1',
+        analysisTargetId: targetId,
+        text: 'Friendly staff.',
+        rating: 5,
+        reviewedAt: '2026-11-30',
+        reviewerName: 'Alex',
+        sourceReviewId: 'source-1',
+        reviewUrl: 'https://example.com/review',
+      },
+    ],
   },
   createdAt: '2026-12-01T06:44:42.864Z',
 };
@@ -165,17 +177,12 @@ describe('S3-008 clear Q&A history frontend API', () => {
     expect(fetchMock.mock.calls[0]![1].method).toBe('POST');
 
     resolveQuestion(
-      new Response(
-        JSON.stringify({
-          answer: 'Customers praise the service.',
-        }),
-        {
-          status: 200,
-        },
-      ),
+      new Response(JSON.stringify(entry.response), {
+        status: 200,
+      }),
     );
 
-    expect(await asking).toBe('Customers praise the service.');
+    expect(await asking).toEqual(entry.response);
 
     await clearing;
 

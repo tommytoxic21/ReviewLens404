@@ -1,0 +1,43 @@
+.supporting-evidence {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #dfe5f3;
+}
+.supporting-evidence h4 {
+  margin: 0 0 6px;
+  color: #213452;
+  font-size: 14px;
+}
+.supporting-evidence .supporting-evidence__note {
+  margin: 0 0 12px;
+  color: #526580;
+  font-size: 12px;
+}
+.supporting-evidence .review-list__item {
+  padding: 14px;
+}
+.supporting-evidence blockquote {
+  margin: 8px 0 0;
+}
+.supporting-evidence .review-list__byline {
+  overflow-wrap: anywhere;
+}
+.supporting-evidence__identity {
+  margin-top: 10px;
+  color: #526580;
+  font-size: 12px;
+}
+.supporting-evidence__identity summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.supporting-evidence__identity dl {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.supporting-evidence__identity dt {
+  font-weight: 600;
+}
+.supporting-evidence__identity dd {
+  margin: 2px 0 6px;
+}

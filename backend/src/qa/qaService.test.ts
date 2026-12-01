@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Database } from '../db/client.js';
 import { AnalysisTargetAccessError } from '../analysisTargets/analysisTargetRepository.js';
 
-const { contextMock, saveHistoryMock } = vi.hoisted(() => ({
+const { contextMock, saveHistoryMock, listReviewsMock } = vi.hoisted(() => ({
   contextMock: vi.fn(),
+  listReviewsMock: vi.fn(),
   saveHistoryMock: vi.fn(),
 }));
 
@@ -11,11 +12,17 @@ vi.mock('./reviewContext.js', () => ({
   buildReviewContext: contextMock,
 }));
 
+vi.mock('../reviews/reviewRepository.js', () => ({
+  listReviewsForOwnedTarget: listReviewsMock,
+}));
+
 vi.mock('./qaHistoryRepository.js', () => ({
   saveQaHistoryForOwnedTarget: saveHistoryMock,
 }));
 
 import { answerQuestionForTarget } from './qaService.js';
+import type { ReviewContext } from './reviewContext.js';
+import type { Review } from '../db/schema.js';
 import type { ReviewQaModel } from './openAiReviewQa.js';
 
 const db = {} as Database;
@@ -32,16 +39,35 @@ const evidence = {
   ],
 };
 
+function storedReview(review: ReviewContext['reviews'][number]): Review {
+  return {
+    ...review,
+    analysisTargetId: targetId,
+    sourceReviewId: null,
+    reviewerName: null,
+    reviewUrl: null,
+    reviewDate: review.reviewedAt,
+    sourceMetadata: { internal: 'not public' },
+    createdAt: new Date(),
+  };
+}
+
 describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     contextMock.mockResolvedValue(evidence);
     saveHistoryMock.mockResolvedValue({});
+    listReviewsMock.mockImplementation(async () => {
+      const context = (await contextMock.mock.results.at(-1)
+        ?.value) as ReviewContext;
+      return context.reviews.map(storedReview);
+    });
   });
 
   it('sends only the selected owned target context to the model and persists the response', async () => {
     const answer = vi.fn().mockResolvedValue({
       status: 'answered',
+      supportingReviewIds: ['review-1'],
       answer: 'Several reviews mention slow service.',
     });
 
@@ -52,7 +78,15 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       answer: 'Several reviews mention slow service.',
       reviewsUsed: 1,
       totalReviews: 2,
-      evidence: evidence.reviews,
+      evidence: [
+        {
+          ...evidence.reviews[0],
+          analysisTargetId: targetId,
+          sourceReviewId: null,
+          reviewerName: null,
+          reviewUrl: null,
+        },
+      ],
     };
 
     await expect(
@@ -82,6 +116,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       answer: vi.fn().mockResolvedValue({
         status: 'insufficient_evidence',
         answer: 'None of these reviews describe parking safety at night.',
+        supportingReviewIds: ['review-1'],
       }),
     };
 
@@ -95,6 +130,8 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
 
     expect(result.status).toBe('insufficient_evidence');
     expect(result.answer).toMatch(/parking safety/);
+    expect(result.evidence).toEqual([]);
+    expect(listReviewsMock).not.toHaveBeenCalled();
 
     expect(saveHistoryMock).toHaveBeenCalledExactlyOnceWith(
       db,
@@ -103,6 +140,169 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       'Is parking safe at night?',
       result,
     );
+  });
+
+  it('S3-013: resolves selected IDs to persisted excerpts and metadata, ignoring fabricated fields', async () => {
+    const reviews = [
+      evidence.reviews[0]!,
+      { id: 'review-2', text: 'Friendly staff.', rating: 5, reviewedAt: null },
+      {
+        id: 'review-3',
+        text: 'Unrelated parking comment.',
+        rating: 3,
+        reviewedAt: null,
+      },
+    ];
+    contextMock.mockResolvedValue({
+      ...evidence,
+      reviews,
+      totalReviewCount: 3,
+    });
+    listReviewsMock.mockResolvedValue(
+      reviews.map((review) => ({
+        ...storedReview(review),
+        text: `  ${review.text} Additional persisted text outside the supplied excerpt.`,
+        sourceReviewId: `source-${review.id}`,
+        reviewerName: 'Stored reviewer',
+        reviewDate: '2026-11-30',
+        reviewUrl: 'https://example.com/review',
+      })),
+    );
+    const result = await answerQuestionForTarget(
+      db,
+      user,
+      targetId,
+      'How is service?',
+      {
+        answer: vi.fn().mockResolvedValue({
+          status: 'answered',
+          answer: 'Service experiences vary.',
+          supportingReviewIds: ['unknown', 'review-2', 'review-2', 'review-1'],
+          evidence: [
+            {
+              id: 'fake',
+              text: 'Invented quotation',
+              reviewerName: 'Invented name',
+            },
+          ],
+        }),
+      },
+    );
+    expect(result).toEqual({
+      status: 'answered',
+      answer: 'Service experiences vary.',
+      reviewsUsed: 3,
+      totalReviews: 3,
+      evidence: [reviews[1]!, reviews[0]!].map((review) => ({
+        ...review,
+        analysisTargetId: targetId,
+        sourceReviewId: `source-${review.id}`,
+        reviewerName: 'Stored reviewer',
+        reviewedAt: '2026-11-30',
+        reviewUrl: 'https://example.com/review',
+      })),
+    });
+    expect(listReviewsMock).toHaveBeenCalledExactlyOnceWith(db, user, targetId);
+    expect(saveHistoryMock).toHaveBeenCalledWith(
+      db,
+      user,
+      targetId,
+      'How is service?',
+      result,
+    );
+  });
+
+  it('S3-013: caps unique valid excerpts at five without adding unselected reviews', async () => {
+    const reviews = Array.from({ length: 8 }, (_, i) => ({
+      id: `review-${i}`,
+      text: `Service comment ${i}`,
+      rating: 3,
+      reviewedAt: null,
+    }));
+    contextMock.mockResolvedValue({
+      ...evidence,
+      reviews,
+      totalReviewCount: 8,
+    });
+    const result = await answerQuestionForTarget(
+      db,
+      user,
+      targetId,
+      'How is service?',
+      {
+        answer: vi.fn().mockResolvedValue({
+          status: 'answered',
+          answer: 'Service varies.',
+          supportingReviewIds: [
+            'unknown',
+            'review-7',
+            'review-7',
+            'review-6',
+            'review-5',
+            'review-4',
+            'review-3',
+            'review-2',
+          ],
+        }),
+      },
+    );
+    expect(result.evidence.map((review) => review.id)).toEqual([
+      'review-7',
+      'review-6',
+      'review-5',
+      'review-4',
+      'review-3',
+    ]);
+    expect(result.reviewsUsed).toBe(8);
+  });
+
+  it.each(['empty', 'unknown', 'outside-context', 'deleted', 'changed'])(
+    'S3-013: rejects an answered result with no verifiable support (%s) without saving history',
+    async (scenario) => {
+      const id =
+        scenario === 'outside-context' ? 'outside-context' : 'review-1';
+      if (scenario === 'outside-context') {
+        listReviewsMock.mockResolvedValue([
+          storedReview({ ...evidence.reviews[0]!, id }),
+        ]);
+      } else if (scenario === 'deleted') {
+        listReviewsMock.mockResolvedValue([]);
+      } else if (scenario === 'changed') {
+        listReviewsMock.mockResolvedValue([
+          storedReview({ ...evidence.reviews[0]!, text: 'Different text' }),
+        ]);
+      }
+      await expect(
+        answerQuestionForTarget(db, user, targetId, 'How is service?', {
+          answer: vi.fn().mockResolvedValue({
+            status: 'answered',
+            answer: 'Service is slow.',
+            supportingReviewIds:
+              scenario === 'empty'
+                ? []
+                : scenario === 'unknown'
+                  ? ['unknown']
+                  : [id],
+          }),
+        }),
+      ).rejects.toMatchObject({ statusCode: 502 });
+      expect(saveHistoryMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('S3-013: propagates ownership loss during evidence resolution without saving history', async () => {
+    const error = new AnalysisTargetAccessError();
+    listReviewsMock.mockRejectedValue(error);
+    await expect(
+      answerQuestionForTarget(db, user, targetId, 'How is service?', {
+        answer: vi.fn().mockResolvedValue({
+          status: 'answered',
+          answer: 'Slow service.',
+          supportingReviewIds: ['review-1'],
+        }),
+      }),
+    ).rejects.toBe(error);
+    expect(saveHistoryMock).not.toHaveBeenCalled();
   });
 
   it('S2-016: stops before the model when context authorization fails', async () => {
@@ -195,10 +395,15 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       },
     );
 
-    const answer = vi.fn().mockResolvedValue({
-      status: 'answered',
-      answer: 'Answer based on the selected target.',
-    });
+    const answer = vi
+      .fn()
+      .mockImplementation(
+        async (_question: string, context: ReviewContext) => ({
+          status: 'answered',
+          answer: 'Answer based on the selected target.',
+          supportingReviewIds: context.reviews.map((review) => review.id),
+        }),
+      );
 
     const model: ReviewQaModel = { answer };
 
@@ -314,6 +519,7 @@ describe('S2-010/011/012 and S3-006 review Q&A orchestration', () => {
       answer: vi.fn().mockResolvedValue({
         status: 'answered',
         answer: 'Customers report slow service.',
+        supportingReviewIds: ['review-1'],
       }),
     };
 

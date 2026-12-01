@@ -6,7 +6,7 @@ import {
   render,
   screen,
 } from '@testing-library/react';
-import type { QaHistoryEntry } from '../targetsApi';
+import type { QaHistoryEntry, QaResponse } from '../targetsApi';
 import ReviewQA from './ReviewQA';
 
 const entry: QaHistoryEntry = {
@@ -201,11 +201,11 @@ describe('S3-008 Clear Q&A History', () => {
   });
 
   it('prevents clearing while a question is being answered', async () => {
-    let resolveAnswer!: (answer: string) => void;
+    let resolveAnswer!: (answer: QaResponse) => void;
 
     const onAsk = vi.fn(
       () =>
-        new Promise<string>((resolve) => {
+        new Promise<QaResponse>((resolve) => {
           resolveAnswer = resolve;
         }),
     );
@@ -236,7 +236,7 @@ describe('S3-008 Clear Q&A History', () => {
     expect(onClearHistory).not.toHaveBeenCalled();
 
     await act(async () => {
-      resolveAnswer('Another answer.');
+      resolveAnswer({ ...entry.response, answer: 'Another answer.' });
     });
   });
 

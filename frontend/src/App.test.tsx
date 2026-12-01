@@ -1057,7 +1057,9 @@ describe('App', () => {
       if (id === 'target-b') return targetB;
       throw new Error('Place not found.');
     });
-    vi.mocked(targetsApi.ask).mockResolvedValue('Customer service is mixed.');
+    vi.mocked(targetsApi.ask).mockResolvedValue(
+      makeQaHistoryEntry('target-a', 'Customer service is mixed.').response,
+    );
 
     render(<App />);
 
@@ -1263,10 +1265,38 @@ describe('App', () => {
       ],
     });
 
-    let resolveOldAnswer: (answer: string) => void = () => {};
-    const delayedOldAnswer = new Promise<string>((resolve) => {
-      resolveOldAnswer = resolve;
-    });
+    const answerA = makeQaHistoryEntry(
+      'target-a',
+      'Battery Store answer only.',
+    );
+    const answerB = makeQaHistoryEntry('target-b', 'Service Desk answer only.');
+    answerA.response.evidence = [
+      {
+        id: 'review-a',
+        analysisTargetId: targetA.id,
+        text: 'Battery life lasts all day.',
+        rating: 5,
+        reviewedAt: null,
+      },
+    ];
+    answerB.response.evidence = [
+      {
+        id: 'review-b',
+        analysisTargetId: targetB.id,
+        text: 'Customer service needs improvement.',
+        rating: 2,
+        reviewedAt: null,
+      },
+    ];
+
+    let resolveOldAnswer: (
+      answer: QaHistoryEntry['response'],
+    ) => void = () => {};
+    const delayedOldAnswer = new Promise<QaHistoryEntry['response']>(
+      (resolve) => {
+        resolveOldAnswer = resolve;
+      },
+    );
 
     mockReviewDatasets(targetA, targetB);
     vi.mocked(targetsApi.list).mockResolvedValue([targetA, targetB]);
@@ -1278,7 +1308,7 @@ describe('App', () => {
 
     vi.mocked(targetsApi.ask).mockImplementation(async (_token, id) => {
       if (id === 'target-a') return delayedOldAnswer;
-      if (id === 'target-b') return 'Service Desk answer only.';
+      if (id === 'target-b') return answerB.response;
       throw new Error('Unexpected target.');
     });
 
@@ -1289,7 +1319,7 @@ describe('App', () => {
           .mock.calls.some(([, targetId]) => targetId === 'target-b');
 
         if (id === 'target-b' && askedTargetB) {
-          return [makeQaHistoryEntry('target-b', 'Service Desk answer only.')];
+          return [answerB];
         }
 
         return [];
@@ -1349,13 +1379,19 @@ describe('App', () => {
     ).toBeInTheDocument();
 
     await act(async () => {
-      resolveOldAnswer('Battery Store answer only.');
+      resolveOldAnswer(answerA.response);
     });
 
     expect(
       screen.queryByText('Battery Store answer only.'),
     ).not.toBeInTheDocument();
     expect(screen.getByText('Service Desk answer only.')).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'Supporting Evidence' }),
+    ).toHaveTextContent('Customer service needs improvement.');
+    expect(
+      screen.getByRole('region', { name: 'Supporting Evidence' }),
+    ).not.toHaveTextContent('Battery life');
     expect(
       screen.getByRole('heading', { name: 'Service Desk' }),
     ).toBeInTheDocument();
@@ -1475,7 +1511,9 @@ describe('App', () => {
       mockReviewDatasets(target);
       vi.mocked(targetsApi.list).mockResolvedValue([target]);
       vi.mocked(targetsApi.get).mockResolvedValue(target);
-      vi.mocked(targetsApi.ask).mockResolvedValue('Customers like the food.');
+      vi.mocked(targetsApi.ask).mockResolvedValue(
+        makeQaHistoryEntry('target-a', 'Customers like the food.').response,
+      );
 
       vi.mocked(targetsApi.listQaHistory)
         .mockResolvedValueOnce([])

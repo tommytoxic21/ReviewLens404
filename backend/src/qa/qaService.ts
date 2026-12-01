@@ -1,8 +1,26 @@
 import type { AuthenticationContext } from '../authentication.js';
 import type { Database } from '../db/client.js';
-import { buildReviewContext } from './reviewContext.js';
-import type { ReviewQaModel, ReviewQaResult } from './openAiReviewQa.js';
+import { buildReviewContext, type ReviewEvidence } from './reviewContext.js';
+import {
+  MAX_SUPPORTING_REVIEWS,
+  type ReviewQaModel,
+  type ReviewQaResult,
+} from './openAiReviewQa.js';
+import { listReviewsForOwnedTarget } from '../reviews/reviewRepository.js';
 import { saveQaHistoryForOwnedTarget } from './qaHistoryRepository.js';
+
+export interface SupportingReviewEvidence extends ReviewEvidence {
+  analysisTargetId: string;
+  sourceReviewId: string | null;
+  reviewerName: string | null;
+  reviewUrl: string | null;
+}
+
+export type ReviewQaResponse = ReviewQaResult & {
+  reviewsUsed: number;
+  totalReviews: number;
+  evidence: SupportingReviewEvidence[];
+};
 
 export class ReviewQaError extends Error {
   constructor(
@@ -20,7 +38,7 @@ export async function answerQuestionForTarget(
   targetId: string,
   question: string,
   model?: ReviewQaModel,
-): Promise<ReviewQaResult & { reviewsUsed: number; totalReviews: number }> {
+): Promise<ReviewQaResponse> {
   const context = await buildReviewContext(db, authentication, targetId);
 
   if (context.reviews.length === 0) {
@@ -36,11 +54,55 @@ export async function answerQuestionForTarget(
 
   const answer = await model.answer(question, context);
 
-  const response = {
-    ...answer,
+  const evidence: SupportingReviewEvidence[] = [];
+  if (answer.status === 'answered') {
+    // Recheck ownership and current persistence after the provider call. IDs
+    // must also have been in the bounded context the model actually analyzed.
+    const storedReviews = await listReviewsForOwnedTarget(
+      db,
+      authentication,
+      targetId,
+    );
+    const storedById = new Map(
+      storedReviews.map((review) => [review.id, review]),
+    );
+    const contextById = new Map(
+      context.reviews.map((review) => [review.id, review]),
+    );
+    for (const id of new Set(answer.supportingReviewIds)) {
+      const stored = storedById.get(id);
+      const supplied = contextById.get(id);
+      if (!stored || !supplied) continue;
+      const text = stored.text.trim().slice(0, supplied.text.length);
+      // Do not attach changed text to an answer about an older excerpt.
+      if (text !== supplied.text) continue;
+      evidence.push({
+        id: stored.id,
+        analysisTargetId: stored.analysisTargetId,
+        text,
+        rating: stored.rating,
+        reviewedAt: stored.reviewDate,
+        sourceReviewId: stored.sourceReviewId,
+        reviewerName: stored.reviewerName,
+        reviewUrl: stored.reviewUrl,
+      });
+      if (evidence.length === MAX_SUPPORTING_REVIEWS) break;
+    }
+
+    if (evidence.length === 0) {
+      throw new ReviewQaError(
+        'The AI service did not return verifiable supporting reviews. Please try again.',
+        502,
+      );
+    }
+  }
+
+  const response: ReviewQaResponse = {
+    status: answer.status,
+    answer: answer.answer,
     reviewsUsed: context.reviews.length,
     totalReviews: context.totalReviewCount,
-    evidence: context.reviews,
+    evidence,
   };
 
   await saveQaHistoryForOwnedTarget(

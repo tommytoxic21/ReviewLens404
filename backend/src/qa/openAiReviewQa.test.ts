@@ -12,7 +12,11 @@ const evidence: ReviewContext = {
   ],
 };
 
-function openAiResponse(status: string, answer: string): Response {
+function openAiResponse(
+  status: string,
+  answer: string,
+  supportingReviewIds: unknown = status === 'answered' ? ['review-1'] : [],
+): Response {
   return new Response(
     JSON.stringify({
       status: 'completed',
@@ -20,7 +24,10 @@ function openAiResponse(status: string, answer: string): Response {
         {
           type: 'message',
           content: [
-            { type: 'output_text', text: JSON.stringify({ status, answer }) },
+            {
+              type: 'output_text',
+              text: JSON.stringify({ status, answer, supportingReviewIds }),
+            },
           ],
         },
       ],
@@ -40,6 +47,7 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
     ).resolves.toEqual({
       status: 'answered',
       answer: 'The coffee was praised.',
+      supportingReviewIds: ['review-1'],
     });
 
     const [url, init] = transport.mock.calls[0] as [string, RequestInit];
@@ -51,6 +59,22 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
     expect(body.instructions).toBe(REVIEW_QA_INSTRUCTIONS);
     expect(body.text.format.type).toBe('json_schema');
     expect(body.text.format.strict).toBe(true);
+    expect(body.text.format.schema.required).toContain('supportingReviewIds');
+    expect(body.text.format.schema.properties.supportingReviewIds).toEqual({
+      type: 'array',
+      items: { type: 'string' },
+      maxItems: 5,
+    });
+    expect(body.instructions).toContain(
+      'two to five distinct representative reviews',
+    );
+    expect(body.instructions).toContain('Use only IDs from reviewSubset');
+    expect(body.instructions).toContain(
+      'If only one review supports the answer',
+    );
+    expect(body.instructions).toContain(
+      'Do not generate evidence excerpts or reviewer metadata',
+    );
     const prompt = JSON.parse(body.input);
     expect(prompt.target.id).toBe('target-a');
     expect(prompt.target.name).toBe('Coffee Shop');
@@ -69,6 +93,7 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
     await expect(model.answer('How is parking?', evidence)).resolves.toEqual({
       status: 'insufficient_evidence',
       answer: 'No reviews mention parking.',
+      supportingReviewIds: [],
     });
   });
 
@@ -85,6 +110,41 @@ describe('S2-011/012 OpenAI Responses adapter', () => {
       status: 'insufficient_evidence',
       answer: expect.stringContaining('do not provide enough'),
     });
+  });
+
+  it.each([null, 'review-1', [123], [null], { id: 'review-1' }])(
+    'rejects malformed supportingReviewIds: %j',
+    async (ids) => {
+      const transport = vi
+        .fn()
+        .mockResolvedValue(
+          openAiResponse('answered', 'Coffee is praised.', ids),
+        );
+      await expect(
+        new OpenAiReviewQa('key', 'test-model', transport).answer(
+          'Coffee?',
+          evidence,
+        ),
+      ).rejects.toMatchObject({ statusCode: 502 });
+    },
+  );
+
+  it('rejects a provider response missing the required supportingReviewIds field', async () => {
+    const response = openAiResponse('answered', 'Coffee is praised.');
+    const body = await response.json();
+    body.output[0].content[0].text = JSON.stringify({
+      status: 'answered',
+      answer: 'Coffee is praised.',
+    });
+    const transport = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(body)));
+    await expect(
+      new OpenAiReviewQa('key', 'test-model', transport).answer(
+        'Coffee?',
+        evidence,
+      ),
+    ).rejects.toMatchObject({ statusCode: 502 });
   });
 
   it('fails safely when the provider errors or returns an invalid response', async () => {

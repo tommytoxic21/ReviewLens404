@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { QaHistoryEntry } from '../targetsApi';
+import type { QaHistoryEntry, QaResponse } from '../targetsApi';
 import QaHistoryList from './QaHistoryList';
+import SupportingEvidence from './SupportingEvidence';
 import './ReviewQA.css';
 
 interface ReviewQAProps {
   targetName: string;
-  onAsk: (question: string) => Promise<string>;
+  onAsk: (question: string) => Promise<QaResponse>;
   onLoadHistory?: () => Promise<QaHistoryEntry[]>;
   onClearHistory?: () => Promise<void>;
   canAsk?: boolean;
@@ -13,7 +14,7 @@ interface ReviewQAProps {
 
 interface LatestResponse {
   question: string;
-  answer: string;
+  response: QaResponse;
   previousIds: string[];
 }
 
@@ -59,7 +60,7 @@ export default function ReviewQA({
         (entry) =>
           !latestResponse.previousIds.includes(entry.id) &&
           entry.question === latestResponse.question &&
-          entry.response.answer === latestResponse.answer,
+          entry.response.answer === latestResponse.response.answer,
       )
     : undefined;
 
@@ -122,7 +123,7 @@ export default function ReviewQA({
       // Display the answer immediately.
       setLatestResponse({
         question: trimmedQuestion,
-        answer: response,
+        response,
         previousIds,
       });
 
@@ -288,20 +289,19 @@ export default function ReviewQA({
             Your question: {latestResponse.question}
           </p>
 
-          <p>{latestResponse.answer}</p>
+          <p>{latestResponse.response.answer}</p>
 
-          {latestHistoryEntry?.response.status === 'insufficient_evidence' && (
+          {latestResponse.response.status === 'insufficient_evidence' && (
             <span className="review-qa-history-label">
               Insufficient evidence
             </span>
           )}
 
-          {latestHistoryEntry && (
-            <span className="review-qa-history-label">
-              Based on {latestHistoryEntry.response.reviewsUsed} of{' '}
-              {latestHistoryEntry.response.totalReviews} reviews.
-            </span>
-          )}
+          <span className="review-qa-history-label">
+            Based on {latestResponse.response.reviewsUsed} of{' '}
+            {latestResponse.response.totalReviews} reviews.
+          </span>
+          <SupportingEvidence response={latestResponse.response} />
         </div>
       )}
 

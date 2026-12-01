@@ -484,7 +484,7 @@ describe('targetsApi', () => {
     });
     await expect(
       targetsApi.ask('token', 'target/1', 'What do customers like?'),
-    ).resolves.toBe('Customers like it.');
+    ).resolves.toEqual({ answer: 'Customers like it.' });
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,

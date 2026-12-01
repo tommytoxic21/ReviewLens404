@@ -70,9 +70,10 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     answer.mockImplementation(
       async (
         _question: string,
-        context: { reviews: Array<{ text: string }> },
+        context: { reviews: Array<{ id: string; text: string }> },
       ) => ({
         status: 'answered',
+        supportingReviewIds: context.reviews.map((review) => review.id),
         answer: `Evidence: ${context.reviews.map((r) => r.text).join(' | ')}`,
       }),
     );
@@ -248,6 +249,117 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     expect(context).not.toContain('invalid rating');
     expect(context).not.toContain('Unique battery life complaint');
     expect(context).not.toContain('PRIVATE USER B SECRET');
+  });
+
+  it('S3-013: returns persisted supporting reviews and restores the exact evidence from history', async () => {
+    const [selected] = await connection.db
+      .insert(reviews)
+      .values({
+        analysisTargetId: firstTargetId,
+        text: '  A second customer reports a short battery life.  ',
+        rating: 2,
+        sourceReviewId: 'provider-battery-2',
+        reviewerName: 'Persisted reviewer',
+        reviewDate: '2026-11-30',
+        reviewUrl: 'https://example.com/reviews/battery-2',
+        sourceMetadata: { private: 'must not be returned' },
+      })
+      .returning();
+    const dataset = await connection.db.select().from(reviews);
+    const first = dataset.find(
+      (review) =>
+        review.analysisTargetId === firstTargetId && review.id !== selected!.id,
+    )!;
+    const otherTarget = dataset.find(
+      (review) => review.analysisTargetId === secondTargetId,
+    )!;
+    const privateReview = dataset.find(
+      (review) => review.analysisTargetId === strangersTargetId,
+    )!;
+    answer.mockResolvedValue({
+      status: 'answered',
+      answer: 'Two reviewers report limited battery life.',
+      supportingReviewIds: [
+        privateReview.id,
+        otherTarget.id,
+        'invented-id',
+        selected!.id,
+        selected!.id,
+        first.id,
+      ],
+      evidence: [
+        { text: 'Invented quotation', reviewerName: 'Invented reviewer' },
+      ],
+    });
+
+    const response = await ask(firstTargetId);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      status: 'answered',
+      answer: 'Two reviewers report limited battery life.',
+      reviewsUsed: 2,
+      totalReviews: 2,
+      evidence: [selected!, first].map((review) => ({
+        id: review.id,
+        analysisTargetId: firstTargetId,
+        text: review.text.trim(),
+        rating: review.rating,
+        reviewedAt: review.reviewDate,
+        sourceReviewId: review.sourceReviewId,
+        reviewerName: review.reviewerName,
+        reviewUrl: review.reviewUrl,
+      })),
+    });
+    expect(response.body).not.toContain('PRIVATE USER B SECRET');
+    expect(response.body).not.toContain('sourceMetadata');
+    const restored = await app.inject({
+      method: 'GET',
+      url: `/api/analysis-targets/${firstTargetId}/questions`,
+      headers: owner,
+    });
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json().history[0].response).toEqual(response.json());
+  });
+
+  it('S3-013: does not return or save an answer supported only by another target', async () => {
+    const dataset = await connection.db.select().from(reviews);
+    answer.mockResolvedValue({
+      status: 'answered',
+      answer: 'Unverifiable answer.',
+      supportingReviewIds: dataset
+        .filter((review) => review.analysisTargetId !== firstTargetId)
+        .map((review) => review.id),
+    });
+    const response = await ask(firstTargetId);
+    expect(response.statusCode).toBe(502);
+    expect(response.body).not.toContain('Unverifiable answer');
+    expect(await connection.db.select().from(qaHistory)).toEqual([]);
+  });
+
+  it('S3-013: bounds excerpts to persisted text supplied in the context', async () => {
+    const longText = 'A detailed battery review. '.repeat(100);
+    const [selected] = await connection.db
+      .insert(reviews)
+      .values({
+        analysisTargetId: firstTargetId,
+        text: longText,
+        rating: 3,
+      })
+      .returning();
+    answer.mockResolvedValue({
+      status: 'answered',
+      answer: 'A reviewer discusses the battery.',
+      supportingReviewIds: [selected!.id],
+    });
+    const response = await ask(firstTargetId);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().evidence).toHaveLength(1);
+    expect(response.json().evidence[0].text).toBe(longText.slice(0, 1500));
+    expect(response.json().evidence[0].text).toBe(
+      answer.mock.calls[0]![1].reviews.find(
+        (review: { id: string }) => review.id === selected!.id,
+      ).text,
+    );
   });
 
   it('uses only the selected target and replaces evidence after a switch', async () => {
@@ -444,12 +556,14 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     answer.mockResolvedValue({
       status: 'insufficient_evidence',
       answer: 'Reviews do not mention parking safety.',
+      supportingReviewIds: [],
     });
     const response = await ask(firstTargetId);
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({
       status: 'insufficient_evidence',
       answer: 'Reviews do not mention parking safety.',
+      evidence: [],
     });
   });
 
@@ -574,6 +688,7 @@ describe('S2-010..012 authenticated Q&A database integration', () => {
     answer.mockResolvedValue({
       status: 'insufficient_evidence',
       answer: 'Reviews do not mention parking safety.',
+      supportingReviewIds: [],
     });
 
     const response = await ask(firstTargetId);

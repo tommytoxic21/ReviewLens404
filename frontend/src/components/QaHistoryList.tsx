@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { QaHistoryEntry } from '../targetsApi';
+import SupportingEvidence from './SupportingEvidence';
 
 interface QaHistoryListProps {
   history: QaHistoryEntry[];
@@ -60,6 +61,10 @@ export default function QaHistoryList({
                     Based on {entry.response.reviewsUsed} of{' '}
                     {entry.response.totalReviews} reviews.
                   </span>
+                  <SupportingEvidence
+                    response={entry.response}
+                    targetId={entry.analysisTargetId}
+                  />
                 </div>
               )}
             </li>

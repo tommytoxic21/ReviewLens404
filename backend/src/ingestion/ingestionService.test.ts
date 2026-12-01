@@ -496,4 +496,92 @@ describe('review ingestion ownership and result state', () => {
     );
     expect(persistedReviews).toEqual([]);
   });
+  it('S3-011: reconciles historical reviews and preserves distinct provider IDs', async () => {
+    const owner = { userId: 'historical_review_owner' };
+
+    const target = await createAnalysisTarget(connection.db, owner, {
+      entityName: 'Historical Cafe',
+      platform: 'google',
+      sourceUrl: 'https://www.google.com/maps/place/Historical+Cafe',
+    });
+
+    // Simulate a review saved before source IDs were generated.
+    await persistReviewsForOwnedTarget(connection.db, owner, target.id, [
+      {
+        sourceReviewId: null,
+        reviewText: 'Great pastries.',
+        rating: 5,
+        reviewerName: 'Kim',
+        reviewedAt: null,
+        reviewUrl: null,
+      },
+    ]);
+
+    const source = {
+      fetchReviews: vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            sourceReviewId: 'fingerprint:older',
+            reviewText: 'Great pastries.',
+            rating: 5,
+            reviewerName: 'Kim',
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            sourceReviewId: 'fingerprint:newer',
+            reviewText: 'Great pastries.',
+            rating: 5,
+            reviewerName: 'Kim',
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            sourceReviewId: 'real-provider-id',
+            reviewText: 'Great pastries.',
+            rating: 5,
+            reviewerName: 'Kim',
+          },
+        ]),
+    };
+
+    const first = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+
+    const second = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+
+    let saved = await listReviewsForOwnedTarget(
+      connection.db,
+      owner,
+      target.id,
+    );
+
+    expect(first.attempt.savedCount).toBe(0);
+    expect(second.attempt.savedCount).toBe(0);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.sourceReviewId).toBe('fingerprint:newer');
+
+    // A distinct genuine provider ID must not be merged by fingerprint.
+    const third = await ingestReviewsForOwnedTarget(
+      connection.db,
+      source,
+      owner,
+      target.id,
+    );
+
+    saved = await listReviewsForOwnedTarget(connection.db, owner, target.id);
+
+    expect(third.attempt.savedCount).toBe(1);
+    expect(saved).toHaveLength(2);
+  });
 });

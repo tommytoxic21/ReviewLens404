@@ -309,14 +309,15 @@ export class SerpApiGoogleMapsReviewSource implements ReviewSource {
       }
     }
 
-    // SerpApi returns the first page by default. Each import restarts at page
-    // one and walks forward until it finds reviews we have not already stored.
+    // SerpApi returns the first page by default. Each refresh starts at page
+    // one, reconciles reviews it sees again, then walks forward until it finds
+    // up to ten reviews not already stored.
     // We deliberately do not persist next_page_token values: provider tokens
     // may expire between separate button clicks, and saved reviews are the
     // durable source of truth for determining which records are new.
-    const seenIds = new Set(excludedSourceReviewIds);
+    const seenIds = new Set<string>();
     const seenPageTokens = new Set<string>();
-    const newReviews: SourceReview[] = [];
+    const fetchedReviews: SourceReview[] = [];
     let validReviewCount = 0;
     let pageToken: string | undefined;
 
@@ -336,30 +337,25 @@ export class SerpApiGoogleMapsReviewSource implements ReviewSource {
         if (reviewId && seenIds.has(reviewId)) continue;
         if (reviewId) seenIds.add(reviewId);
 
-        // Keep rejected reviews so the ingestion service can count them.
-        newReviews.push(review);
-
-        // Only valid reviews count toward the 10-review import limit.
+        // Include already-known reviews for reconciliation of edited rating,
+        // text, or metadata. They do not use up the 10 NEW-review quota.
+        fetchedReviews.push(review);
         const isValid = normalizeSourceReviews([review]).reviews.length > 0;
-
-        if (isValid) {
+        if (isValid && (!reviewId || !excludedSourceReviewIds.has(reviewId))) {
           validReviewCount++;
-
-          if (validReviewCount === REVIEWS_PER_IMPORT) {
-            return newReviews;
-          }
+          if (validReviewCount === REVIEWS_PER_IMPORT) return fetchedReviews;
         }
       }
 
       const pagination = asRecord(reviewPayload.serpapi_pagination);
       const nextToken = asNonEmptyString(pagination?.next_page_token);
-      if (!nextToken || seenPageTokens.has(nextToken)) return newReviews;
+      if (!nextToken || seenPageTokens.has(nextToken)) return fetchedReviews;
       seenPageTokens.add(nextToken);
       pageToken = nextToken;
     }
 
     // Don't claim to have reached the end if a safety limit interrupted us.
-    // Returning a partial batch is safe; subsequent imports rescan for new IDs.
-    return newReviews;
+    // Returning a partial batch is safe: the service merges it with saved data.
+    return fetchedReviews;
   }
 }

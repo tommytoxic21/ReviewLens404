@@ -1352,6 +1352,59 @@ describe('App', () => {
     ).toBeInTheDocument();
   });
 
+  it('S3-009/010: shows the accumulated review count after a refresh', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/targets/target-1');
+    const review = {
+      id: 'persisted',
+      reviewText: 'Still saved after a refresh.',
+      rating: 4,
+      reviewerName: null,
+      reviewedAt: null,
+      reviewUrl: null,
+    };
+    const before = makeTarget({
+      reviews: [review],
+      ingestionStatus: 'succeeded',
+    });
+    const after = makeTarget({
+      reviews: [
+        review,
+        { ...review, id: 'new', reviewText: 'Newly imported review.' },
+      ],
+      ingestionStatus: 'succeeded',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([before]);
+    vi.mocked(targetsApi.get)
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(after);
+    vi.mocked(targetsApi.ingest).mockResolvedValue({
+      attempt: {
+        status: 'succeeded',
+        errorMessage: null,
+        rejectedCount: 0,
+        savedCount: 1,
+      },
+      updatedCount: 1,
+      dataset: { reviewCount: 2, averageRating: 4 },
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Import reviews' }),
+    );
+    expect(
+      await screen.findByText('Newly imported review.'),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Reviews refreshed: 1 new, 1 updated. 2 total saved reviews.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Still saved after a refresh.'),
+    ).toBeInTheDocument();
+  });
+
   it('shows an error when review ingestion fails', async () => {
     authState.signedIn = true;
     window.history.replaceState({}, '', '/targets/target-1');

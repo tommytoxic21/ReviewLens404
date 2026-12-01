@@ -187,15 +187,18 @@ describe('SerpApiGoogleMapsReviewSource', () => {
       place,
       new Set(first.map((review) => String(review.sourceReviewId))),
     );
-    expect(second).toHaveLength(10);
-    expect(second[0]?.sourceReviewId).toBe('review-11');
-    expect(second[9]?.sourceReviewId).toBe('review-20');
+    // Refresh returns previously stored reviews too, so the service can
+    // reconcile edits; the new-review quota still stops at ten.
+    expect(second).toHaveLength(20);
+    expect(second[0]?.sourceReviewId).toBe('review-1');
+    expect(second[10]?.sourceReviewId).toBe('review-11');
+    expect(second[19]?.sourceReviewId).toBe('review-20');
     expect(fetchImplementation).toHaveBeenCalledTimes(3);
     const secondPageUrl = fetchImplementation.mock.calls[2]![0] as URL;
     expect(secondPageUrl.searchParams.get('next_page_token')).toBe('page-2');
   });
 
-  it('returns an empty batch when no additional reviews exist', async () => {
+  it('returns old reviews for reconciliation when no additional reviews exist', async () => {
     const fetchImplementation = vi.fn(async () =>
       jsonResponse({
         reviews: [
@@ -215,8 +218,39 @@ describe('SerpApiGoogleMapsReviewSource', () => {
       target('https://www.google.com/maps/place/Test/?query_place_id=ChITest'),
       new Set(['already-imported']),
     );
-    expect(newReviews).toEqual([]);
+    expect(newReviews).toEqual([
+      expect.objectContaining({ sourceReviewId: 'already-imported' }),
+    ]);
     expect(fetchImplementation).toHaveBeenCalledTimes(1);
+  });
+
+  it('S3-010: includes edited known reviews so refresh can reconcile them', async () => {
+    const fetchImplementation = vi.fn(async () =>
+      jsonResponse({
+        reviews: [
+          {
+            review_id: 'previous',
+            snippet: 'Edited rating and text.',
+            rating: 2,
+          },
+        ],
+      }),
+    );
+    const source = new SerpApiGoogleMapsReviewSource(
+      'private-api-key',
+      fetchImplementation,
+    );
+    const fetched = await source.fetchReviews(
+      target('https://www.google.com/maps/place/Test/?query_place_id=ChITest'),
+      new Set(['previous']),
+    );
+    expect(fetched).toEqual([
+      expect.objectContaining({
+        sourceReviewId: 'previous',
+        reviewText: 'Edited rating and text.',
+        rating: 2,
+      }),
+    ]);
   });
 
   it('stops on a repeated pagination token rather than looping indefinitely', async () => {

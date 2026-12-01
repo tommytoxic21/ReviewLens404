@@ -51,6 +51,12 @@ interface ApiIngestionAttempt {
   savedCount?: number;
 }
 
+export interface IngestionResult {
+  attempt: ApiIngestionAttempt;
+  updatedCount?: number;
+  dataset?: { reviewCount: number; averageRating: number | null };
+}
+
 interface ApiTargetWorkspace {
   target: ApiAnalysisTarget;
   latestIngestion: ApiIngestionAttempt | null;
@@ -252,7 +258,7 @@ export const targetsApi = {
       body: JSON.stringify({}),
     }),
   ingest: (token: string, id: string) =>
-    request<{ attempt: ApiIngestionAttempt }>(
+    request<IngestionResult>(
       `/api/analysis-targets/${encodeURIComponent(id)}/ingestions`,
       token,
       {

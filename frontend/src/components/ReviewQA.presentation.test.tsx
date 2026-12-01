@@ -30,6 +30,15 @@ const newer: QaHistoryEntry = {
   response: {
     ...older.response,
     answer: 'Customers describe mixed service quality.',
+    evidence: [
+      {
+        id: 'review-1',
+        analysisTargetId: 'target-a',
+        text: 'Staff were friendly, but the wait was long.',
+        rating: 3,
+        reviewedAt: null,
+      },
+    ],
   },
   createdAt: '2026-12-01T07:53:13.000Z',
 };
@@ -50,6 +59,9 @@ describe('Q&A response presentation', () => {
     );
 
     await screen.findByText(newer.response.answer);
+    expect(
+      screen.getByRole('region', { name: 'Supporting Evidence' }),
+    ).toHaveTextContent(newer.response.evidence![0]!.text);
 
     const history = screen.getByRole('region', {
       name: 'Q&A history',
@@ -78,7 +90,7 @@ describe('Q&A response presentation', () => {
     render(
       <ReviewQA
         targetName="Starbucks"
-        onAsk={vi.fn().mockResolvedValue(newer.response.answer)}
+        onAsk={vi.fn().mockResolvedValue(newer.response)}
         onLoadHistory={onLoadHistory}
       />,
     );
@@ -100,6 +112,9 @@ describe('Q&A response presentation', () => {
     });
 
     expect(response).toHaveTextContent(newer.response.answer);
+    expect(
+      within(response).getByRole('region', { name: 'Supporting Evidence' }),
+    ).toHaveTextContent(newer.response.evidence![0]!.text);
 
     expect(screen.getByText('Loading Q&A history…')).toBeInTheDocument();
 
@@ -108,6 +123,9 @@ describe('Q&A response presentation', () => {
     });
 
     expect(response).toHaveTextContent(newer.response.answer);
+    expect(
+      within(response).getByRole('region', { name: 'Supporting Evidence' }),
+    ).toHaveTextContent(newer.response.evidence![0]!.text);
 
     expect(screen.getAllByText(newer.response.answer)).toHaveLength(1);
 
@@ -132,7 +150,7 @@ describe('Q&A response presentation', () => {
     render(
       <ReviewQA
         targetName="Starbucks"
-        onAsk={vi.fn().mockResolvedValue(newer.response.answer)}
+        onAsk={vi.fn().mockResolvedValue(newer.response)}
         onLoadHistory={onLoadHistory}
       />,
     );
@@ -160,6 +178,9 @@ describe('Q&A response presentation', () => {
     ).toHaveTextContent(newer.response.answer);
 
     expect(screen.getByText(older.response.answer)).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'Supporting Evidence' }),
+    ).toHaveTextContent(newer.response.evidence![0]!.text);
   });
 
   it('removes both the immediate answer and saved history when clearing succeeds', async () => {
@@ -175,7 +196,7 @@ describe('Q&A response presentation', () => {
     render(
       <ReviewQA
         targetName="Starbucks"
-        onAsk={vi.fn().mockResolvedValue(newer.response.answer)}
+        onAsk={vi.fn().mockResolvedValue(newer.response)}
         onLoadHistory={onLoadHistory}
         onClearHistory={onClearHistory}
       />,
@@ -214,6 +235,9 @@ describe('Q&A response presentation', () => {
     expect(screen.queryByText(older.response.answer)).not.toBeInTheDocument();
 
     expect(screen.queryByText(newer.response.answer)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Supporting Evidence' }),
+    ).not.toBeInTheDocument();
 
     expect(onClearHistory).toHaveBeenCalledOnce();
   });

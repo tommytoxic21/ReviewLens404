@@ -261,6 +261,55 @@ with varied ratings and source dates):
 8. Confirm Q&A/history and existing exports still use their existing behavior,
    including when review filters have no matches.
 
+## Supporting evidence (S3-013)
+
+Grounded answers show **Supporting Evidence** beneath the response, both
+immediately after asking and when reopening saved Q&A history. Cards display the
+server-selected persisted excerpts, exact numeric ratings alongside stars, and
+available reviewer names, source dates, and HTTPS original-review links.
+**Review details** expands to show the persisted Review ID and available source
+review ID for verification. Missing names are explicitly marked unavailable;
+missing dates and links are omitted. The frontend never reconstructs evidence
+from the review browser, filters, or generated answer text.
+
+The API client retains the complete question response, so evidence remains
+visible even if refreshing history fails. Legacy answers without evidence, old
+context-wide evidence without target identity, and `insufficient_evidence`
+responses have no Supporting Evidence section. Existing exports and legacy
+history remain unchanged. Representative support is not an exhaustive set of
+matching reviews; that larger view belongs to S3-014.
+
+A model response claiming to answer without any verifiable citations remains a
+`502` provider-response error: no unsupported answer is displayed or saved, and
+the user can retry the retained question. A valid model explanation that the
+dataset cannot answer the question remains `insufficient_evidence`, is displayed
+normally, and is saved in history. The full S3-BR-020 through S3-BR-022 definitions
+are not included in the repository; implementation follows the issue's supplied
+outcome and technical guidance.
+
+Manual verification (start backend and frontend with `npm run dev` in each):
+
+1. Sign in, open an owned analysis with persisted reviews, and ask a supported
+   question. Check that the answer and representative excerpts appear together.
+   Expect two to five when appropriate, or one when only one supports the answer.
+2. Compare quotation text and the **Review details** ID with the persisted Review
+   record. Check ratings, source dates, names, and any original-review link.
+   Verify a review lacking metadata shows no invented name or date.
+3. Ask another question, reload, and reopen the saved analysis. Evidence should
+   remain attached to its answer without duplicating the latest response. Switch
+   between analyses and confirm no evidence from the previous analysis appears.
+4. Check an insufficient-evidence response and an older history entry without
+   selected evidence: neither should display an empty or misleading section.
+   Simulate a `502` question response and confirm the error appears, the question
+   stays editable, and existing history remains intact. Retry the question.
+5. At desktop and narrow/mobile widths, verify cards wrap and read comfortably.
+   Use the keyboard to focus and toggle **Review details**, and follow a source
+   link. Verify review filtering, sorting, pagination, history clearing, and CSV /
+   Markdown exports still work independently of supporting evidence.
+
+Automated provider tests use mocks. A live OpenAI walkthrough is still needed to
+assess the semantic relevance of the model's selected reviews.
+
 ## Code quality and tests
 
 Run these inside `frontend/` or `backend/`:

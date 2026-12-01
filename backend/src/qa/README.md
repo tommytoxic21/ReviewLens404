@@ -68,7 +68,9 @@ continue to use the same target and history.
 S3-014 can add a larger matching/supporting set separately, using persisted
 review IDs and the existing ownership checks. This representative list is not
 an exhaustive matching set or the complete review dataset. No review browsing,
-filtering, matching-set endpoint, or frontend presentation is added here.
+filtering, or matching-set endpoint is added here. The frontend displays this
+representative evidence beneath new answers and restored history; see the root
+README for presentation behavior and manual verification.
 
 ## Architecture / security
 

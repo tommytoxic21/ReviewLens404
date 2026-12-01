@@ -1,19 +1,28 @@
+export interface ReviewEvidence {
+  id: string;
+  rating: number;
+  text: string;
+  reviewedAt: string | null;
+  // Older history stored context-wide evidence without these fields.
+  analysisTargetId?: string;
+  sourceReviewId?: string | null;
+  reviewerName?: string | null;
+  reviewUrl?: string | null;
+}
+
+export interface QaResponse {
+  status: 'answered' | 'insufficient_evidence';
+  answer: string;
+  reviewsUsed: number;
+  totalReviews: number;
+  evidence?: ReviewEvidence[];
+}
+
 export interface QaHistoryEntry {
   id: string;
   analysisTargetId: string;
   question: string;
-  response: {
-    status: 'answered' | 'insufficient_evidence';
-    answer: string;
-    reviewsUsed: number;
-    totalReviews: number;
-    evidence?: {
-      id: string;
-      rating: number;
-      text: string;
-      reviewedAt: string | null;
-    }[];
-  };
+  response: QaResponse;
   createdAt: string;
 }
 
@@ -385,9 +394,13 @@ export const targetsApi = {
     return response.history;
   },
 
-  ask: (token: string, targetId: string, question: string): Promise<string> =>
+  ask: (
+    token: string,
+    targetId: string,
+    question: string,
+  ): Promise<QaResponse> =>
     queueQaWrite(targetId, async () => {
-      const response = await request<{ answer: string }>(
+      const response = await request<QaResponse>(
         `/api/analysis-targets/${encodeURIComponent(targetId)}/questions`,
         token,
         {
@@ -396,7 +409,7 @@ export const targetsApi = {
         },
       );
 
-      return response.answer;
+      return response;
     }),
 
   clearQaHistory: (token: string, targetId: string): Promise<void> =>

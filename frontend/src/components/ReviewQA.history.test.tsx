@@ -71,7 +71,7 @@ describe('S3-007 Q&A history restoration', () => {
   });
 
   it('refreshes history after asking a new question without duplicating answers', async () => {
-    const onAsk = vi.fn().mockResolvedValue(second.response.answer);
+    const onAsk = vi.fn().mockResolvedValue(second.response);
 
     const onLoadHistory = vi
       .fn()
@@ -97,6 +97,8 @@ describe('S3-007 Q&A history restoration', () => {
     expect(await screen.findByText(second.response.answer)).toBeInTheDocument();
 
     expect(onAsk).toHaveBeenCalledExactlyOnceWith(second.question);
+    // The immediate POST response can render before the separate history GET.
+    await screen.findByText('Latest response displayed above.');
     expect(onLoadHistory).toHaveBeenCalledTimes(2);
 
     expect(screen.getAllByText(first.response.answer)).toHaveLength(1);

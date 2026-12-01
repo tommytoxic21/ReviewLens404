@@ -8,6 +8,7 @@ import {
   act,
 } from '@testing-library/react';
 import ReviewQA from './ReviewQA';
+import type { QaResponse } from '../targetsApi';
 
 afterEach(() => {
   cleanup();
@@ -39,7 +40,12 @@ describe('ReviewQA', () => {
   });
 
   it('submits a question and displays the AI response', async () => {
-    const onAsk = vi.fn().mockResolvedValue('Customers love the food.');
+    const onAsk = vi.fn().mockResolvedValue({
+      status: 'answered',
+      answer: 'Customers love the food.',
+      reviewsUsed: 2,
+      totalReviews: 2,
+    });
 
     render(<ReviewQA targetName="Test Restaurant" onAsk={onAsk} />);
 
@@ -56,6 +62,30 @@ describe('ReviewQA', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows an insufficient-evidence explanation immediately without a supporting section', async () => {
+    const onAsk = vi.fn().mockResolvedValue({
+      status: 'insufficient_evidence',
+      answer: 'The reviews do not mention parking.',
+      reviewsUsed: 2,
+      totalReviews: 2,
+      evidence: [],
+    });
+    render(<ReviewQA targetName="Cafe" onAsk={onAsk} />);
+    fireEvent.change(screen.getByLabelText(/your question/i), {
+      target: { value: 'Is parking available?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask ReviewLens' }));
+    expect(
+      await screen.findByText('Insufficient evidence'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('The reviews do not mention parking.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Supporting Evidence' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('prevents empty questions from being submitted', () => {
     const onAsk = vi.fn();
 
@@ -70,7 +100,11 @@ describe('ReviewQA', () => {
   it('displays an error when the AI request fails', async () => {
     const onAsk = vi
       .fn()
-      .mockRejectedValue(new Error('AI service unavailable'));
+      .mockRejectedValue(
+        new Error(
+          'The AI service did not return verifiable supporting reviews. Please try again.',
+        ),
+      );
 
     render(<ReviewQA targetName="Test Restaurant" onAsk={onAsk} />);
 
@@ -82,17 +116,29 @@ describe('ReviewQA', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(
-        'AI service unavailable',
+        'The AI service did not return verifiable supporting reviews. Please try again.',
       );
     });
+    expect(
+      screen.queryByRole('region', { name: 'ReviewLens answer' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Supporting Evidence' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/your question/i)).toHaveValue(
+      'What are the common complaints?',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Ask ReviewLens' }),
+    ).toBeEnabled();
   });
 
   it('displays a loading state while waiting for the AI', async () => {
-    let resolveAsk!: (value: string) => void;
+    let resolveAsk!: (value: QaResponse) => void;
 
     const onAsk = vi.fn(
       () =>
-        new Promise<string>((resolve) => {
+        new Promise<QaResponse>((resolve) => {
           resolveAsk = resolve;
         }),
     );
@@ -114,7 +160,12 @@ describe('ReviewQA', () => {
     ).toBeDisabled();
 
     await act(async () => {
-      resolveAsk('Customers generally like the service.');
+      resolveAsk({
+        status: 'answered',
+        answer: 'Customers generally like the service.',
+        reviewsUsed: 2,
+        totalReviews: 2,
+      });
     });
 
     expect(

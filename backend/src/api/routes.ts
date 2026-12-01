@@ -9,6 +9,7 @@ import {
   type CreateAnalysisTargetInput,
 } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
+import type { Review } from '../db/schema.js';
 import { getLatestIngestionAttemptForOwnedTarget } from '../ingestion/ingestionRepository.js';
 import { ingestReviewsForOwnedTarget } from '../ingestion/ingestionService.js';
 import {
@@ -86,18 +87,7 @@ function targetResponse(target: {
   };
 }
 
-function reviewResponse(review: {
-  id: string;
-  analysisTargetId: string;
-  sourceReviewId: string | null;
-  text: string;
-  rating: number;
-  reviewerName: string | null;
-  reviewDate: string | null;
-  reviewUrl: string | null;
-  sourceMetadata: Record<string, unknown> | null;
-  createdAt: Date;
-}) {
+function reviewResponse(review: Review) {
   return {
     id: review.id,
     analysisTargetId: review.analysisTargetId,
@@ -315,6 +305,23 @@ export async function registerApiRoutes(
         target: targetResponse(target),
         reviews: targetReviews.map(reviewResponse),
         latestIngestion: latestIngestion ?? null,
+      };
+    },
+  );
+
+  app.get<{ Params: TargetParameters }>(
+    '/analysis-targets/:targetId/reviews',
+    async (request) => {
+      const targetId = validateTargetId(request.params.targetId);
+      const targetReviews = await listReviewsForOwnedTarget(
+        database,
+        authenticationContext(request),
+        targetId,
+      );
+
+      return {
+        reviews: targetReviews.map(reviewResponse),
+        reviewCount: targetReviews.length,
       };
     },
   );

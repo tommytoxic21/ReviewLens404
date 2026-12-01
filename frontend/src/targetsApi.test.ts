@@ -9,6 +9,53 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe('targetsApi', () => {
+  it('loads the complete dataset with authentication, cancellation, and no cached response', async () => {
+    const dataset = {
+      reviews: [
+        {
+          id: 'persisted-id',
+          rating: 4,
+          reviewText: 'Full review',
+          reviewedAt: null,
+          reviewerName: null,
+          reviewUrl: null,
+        },
+      ],
+      reviewCount: 1,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(dataset));
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+    await expect(
+      targetsApi.listReviews('session-token', 'target/1', controller.signal),
+    ).resolves.toEqual(dataset);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/analysis-targets/target%2F1/reviews',
+      {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer session-token',
+        },
+      },
+    );
+  });
+
+  it('propagates complete-dataset access failures to the browser', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ error: 'Analysis target was not found.' }, 404),
+        ),
+    );
+    await expect(targetsApi.listReviews('token', 'missing')).rejects.toThrow(
+      'Analysis target was not found.',
+    );
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });

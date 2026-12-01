@@ -43,6 +43,11 @@ export interface Review {
   createdAt?: string | null;
 }
 
+export interface ReviewDataset {
+  reviews: Review[];
+  reviewCount: number;
+}
+
 interface ApiAnalysisTarget {
   id: string;
   entityName: string;
@@ -175,6 +180,13 @@ function queueQaWrite<T>(
 }
 
 export const targetsApi = {
+  listReviews: (token: string, targetId: string, signal?: AbortSignal) =>
+    request<ReviewDataset>(
+      `/api/analysis-targets/${encodeURIComponent(targetId)}/reviews`,
+      token,
+      { signal, cache: 'no-store' },
+    ),
+
   list: async (token: string) => {
     const response = await request<{ targets: ApiAnalysisTarget[] }>(
       '/api/analysis-targets',

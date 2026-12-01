@@ -17,6 +17,10 @@ describe('analysis template routes with real Clerk authentication middleware', (
     ['GET', templatePath],
     ['PATCH', templatePath],
     ['DELETE', templatePath],
+    [
+      'POST',
+      '/api/analysis-targets/11111111-1111-4111-8111-111111111111/template-executions',
+    ],
   ] as const)(
     'rejects missing and invalid sessions on %s %s before database access',
     async (method, url) => {

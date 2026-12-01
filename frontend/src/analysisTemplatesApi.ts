@@ -1,4 +1,21 @@
 import { request } from './apiClient';
+import type { QaResponse } from './targetsApi';
+
+export type TemplateQuestionResult = { position: number; question: string } & (
+  | { status: 'answered' | 'insufficient_evidence'; response: QaResponse }
+  | { status: 'failed'; error: { code: 'QUESTION_FAILED'; message: string } }
+);
+
+export interface TemplateExecution {
+  id: string;
+  template: Pick<AnalysisTemplate, 'id' | 'name' | 'questions' | 'updatedAt'>;
+  analysisTargetId: string;
+  dataset: { totalReviews: number; reviewsUsed: number };
+  startedAt: string;
+  completedAt: string;
+  status: 'completed' | 'partial_failure' | 'failed';
+  results: TemplateQuestionResult[];
+}
 
 export interface AnalysisTemplateInput {
   name: string;
@@ -14,6 +31,19 @@ export interface AnalysisTemplate extends AnalysisTemplateInput {
 const path = '/api/analysis-templates';
 
 export const analysisTemplatesApi = {
+  execute: async (
+    token: string,
+    targetId: string,
+    templateId: string,
+    signal?: AbortSignal,
+  ): Promise<TemplateExecution> => {
+    const result = await request<{ execution: TemplateExecution }>(
+      `/api/analysis-targets/${encodeURIComponent(targetId)}/template-executions`,
+      token,
+      { method: 'POST', body: JSON.stringify({ templateId }), signal },
+    );
+    return result.execution;
+  },
   list: async (
     token: string,
     signal?: AbortSignal,

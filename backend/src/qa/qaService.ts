@@ -1,6 +1,10 @@
 import type { AuthenticationContext } from '../authentication.js';
 import type { Database } from '../db/client.js';
-import { buildReviewContext, type ReviewEvidence } from './reviewContext.js';
+import {
+  buildReviewContext,
+  type ReviewContext,
+  type ReviewEvidence,
+} from './reviewContext.js';
 import {
   MAX_SUPPORTING_REVIEWS,
   type ReviewQaModel,
@@ -42,6 +46,33 @@ export async function answerQuestionForTarget(
   model?: ReviewQaModel,
 ): Promise<ReviewQaResponse> {
   const context = await buildReviewContext(db, authentication, targetId);
+  const response = await answerQuestionWithContext(
+    db,
+    authentication,
+    context,
+    question,
+    model,
+  );
+  await saveQaHistoryForOwnedTarget(
+    db,
+    authentication,
+    targetId,
+    question,
+    response,
+  );
+  return response;
+}
+
+// Shared grounded answer path. Callers build this context server-side after
+// checking ownership. This function never writes Q&A history or review data.
+export async function answerQuestionWithContext(
+  db: Database,
+  authentication: AuthenticationContext,
+  context: ReviewContext,
+  question: string,
+  model?: ReviewQaModel,
+): Promise<ReviewQaResponse> {
+  const targetId = context.targetId;
 
   if (context.reviews.length === 0) {
     throw new ReviewQaError(
@@ -111,14 +142,6 @@ export async function answerQuestionForTarget(
     evidence,
     supportingReviews,
   };
-
-  await saveQaHistoryForOwnedTarget(
-    db,
-    authentication,
-    targetId,
-    question,
-    response,
-  );
 
   return response;
 }

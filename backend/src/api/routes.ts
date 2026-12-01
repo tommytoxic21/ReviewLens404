@@ -9,6 +9,7 @@ import {
   type CreateAnalysisTargetInput,
 } from '../analysisTargets/analysisTargetRepository.js';
 import type { Database } from '../db/client.js';
+import { executeAnalysisTemplate } from '../analysisTemplates/templateExecutionService.js';
 import type { AnalysisTemplate, Review } from '../db/schema.js';
 import {
   createAnalysisTemplate,
@@ -150,6 +151,34 @@ export async function registerApiRoutes(
 
   app.addHook('preHandler', requireAuthentication);
   registerReviewQaRoutes(app, { database, model: dependencies.qaModel });
+
+  app.post<{ Params: TargetParameters; Body: unknown }>(
+    '/analysis-targets/:targetId/template-executions',
+    async (request) => {
+      const targetId = validateTargetId(request.params.targetId);
+      const body = request.body;
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== 'templateId') ||
+        !('templateId' in body) ||
+        typeof body.templateId !== 'string'
+      ) {
+        throw new RequestValidationError(
+          'Only a templateId string must be provided.',
+        );
+      }
+      const execution = await executeAnalysisTemplate(
+        database,
+        authenticationContext(request),
+        body.templateId,
+        targetId,
+        dependencies.qaModel,
+      );
+      return { execution };
+    },
+  );
 
   app.post('/analysis-templates', async (request, reply) => {
     const template = await createAnalysisTemplate(

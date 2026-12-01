@@ -10,6 +10,7 @@ import {
 } from '@testing-library/react';
 import App from './App';
 import { targetsApi } from './targetsApi';
+import { analysisTemplatesApi } from './analysisTemplatesApi';
 import type {
   AnalysisTarget,
   QaHistoryEntry,
@@ -19,6 +20,10 @@ import type {
 const authState = vi.hoisted(() => ({
   signedIn: false,
   getToken: async () => 'test-token',
+}));
+
+vi.mock('./analysisTemplatesApi', () => ({
+  analysisTemplatesApi: { list: vi.fn(), execute: vi.fn() },
 }));
 
 vi.mock('@clerk/clerk-react', () => ({
@@ -94,6 +99,7 @@ function makeQaHistoryEntry(targetId: string, answer: string): QaHistoryEntry {
 }
 
 beforeEach(() => {
+  vi.mocked(analysisTemplatesApi.list).mockResolvedValue([]);
   vi.mocked(targetsApi.listReviews).mockReset();
   mockReviewDatasets();
   vi.mocked(targetsApi.listSavedAnalyses).mockResolvedValue([]);
@@ -112,6 +118,67 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  it('S3-022 runs the selected template against the active saved analysis target without using ordinary Q&A', async () => {
+    authState.signedIn = true;
+    window.history.replaceState({}, '', '/analyses/saved-template-analysis');
+    const target = makeTarget({
+      id: 'template-target',
+      analysisId: 'saved-template-analysis',
+      reviewCount: 6,
+      ingestionStatus: 'succeeded',
+    });
+    vi.mocked(targetsApi.list).mockResolvedValue([target]);
+    vi.mocked(targetsApi.getAnalysis).mockResolvedValue(target);
+    const template = {
+      id: 'saved-template',
+      name: 'Review questions',
+      questions: ['How is service?'],
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z',
+    };
+    vi.mocked(analysisTemplatesApi.list).mockResolvedValue([template]);
+    vi.mocked(analysisTemplatesApi.execute).mockResolvedValue({
+      id: 'run',
+      template,
+      analysisTargetId: target.id,
+      dataset: { reviewsUsed: 6, totalReviews: 6 },
+      startedAt: template.createdAt,
+      completedAt: template.createdAt,
+      status: 'completed',
+      results: [
+        {
+          position: 1,
+          question: template.questions[0],
+          status: 'insufficient_evidence',
+          response: {
+            status: 'insufficient_evidence',
+            answer: 'Service is not mentioned.',
+            reviewsUsed: 6,
+            totalReviews: 6,
+          },
+        },
+      ],
+    });
+    render(<App />);
+    await screen.findByText('No saved questions yet.');
+    const historyLoads = vi.mocked(targetsApi.listQaHistory).mock.calls.length;
+    fireEvent.change(await screen.findByLabelText('Analysis template'), {
+      target: { value: template.id },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Run Template' }));
+    await screen.findByText('Service is not mentioned.');
+    expect(analysisTemplatesApi.execute).toHaveBeenCalledWith(
+      'test-token',
+      target.id,
+      template.id,
+      expect.any(AbortSignal),
+    );
+    expect(targetsApi.ask).not.toHaveBeenCalled();
+    expect(targetsApi.listQaHistory).toHaveBeenCalledTimes(historyLoads);
+    expect(
+      screen.getByRole('heading', { name: 'Customer Reviews' }),
+    ).toBeInTheDocument();
+  });
   it.each(['success', 'failure'])(
     'S3-016 preserves applied filters when an import ends in %s without filtering Q&A',
     async (outcome) => {

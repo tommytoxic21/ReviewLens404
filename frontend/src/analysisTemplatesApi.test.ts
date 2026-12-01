@@ -14,6 +14,42 @@ const json = (value: unknown, status = 200) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('analysis template API client', () => {
+  it('executes only a saved template ID against the encoded target and supports cancellation', async () => {
+    const execution = {
+      id: 'run-id',
+      analysisTargetId: 'target/id',
+      results: [],
+    };
+    const signal = new AbortController().signal;
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ execution }))
+      .mockResolvedValueOnce(json({ error: 'Ingest reviews first.' }, 409));
+    vi.stubGlobal('fetch', fetch);
+    expect(
+      await analysisTemplatesApi.execute(
+        'session',
+        'target/id',
+        template.id,
+        signal,
+      ),
+    ).toEqual(execution);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/analysis-targets/target%2Fid/template-executions',
+      {
+        method: 'POST',
+        body: JSON.stringify({ templateId: template.id }),
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer session',
+        },
+      },
+    );
+    await expect(
+      analysisTemplatesApi.execute('session', 'target/id', template.id),
+    ).rejects.toThrow('Ingest reviews first.');
+  });
   it('lists and retrieves persisted templates with authentication, escaped IDs, and no caching', async () => {
     const fetch = vi
       .fn()

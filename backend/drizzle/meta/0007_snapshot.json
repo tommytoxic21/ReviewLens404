@@ -1,0 +1,602 @@
+{
+  "id": "b060170e-5017-4be2-91fc-af8d0d767017",
+  "prevId": "168951ca-6d55-4ed1-9b3c-6a02f6e9843b",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.analysis_targets": {
+      "name": "analysis_targets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_name": {
+          "name": "entity_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "analysis_targets_owner_id_idx": {
+          "name": "analysis_targets_owner_id_idx",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.analysis_templates": {
+      "name": "analysis_templates",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "questions": {
+          "name": "questions",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "analysis_templates_owner_id_idx": {
+          "name": "analysis_templates_owner_id_idx",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "analysis_templates_name_valid": {
+          "name": "analysis_templates_name_valid",
+          "value": "length(\"analysis_templates\".\"name\") BETWEEN 1 AND 200 AND \"analysis_templates\".\"name\" ~ '[^[:space:]]'"
+        },
+        "analysis_templates_questions_shape": {
+          "name": "analysis_templates_questions_shape",
+          "value": "cardinality(\"analysis_templates\".\"questions\") BETWEEN 1 AND 5\n        AND array_ndims(\"analysis_templates\".\"questions\") = 1\n        AND array_lower(\"analysis_templates\".\"questions\", 1) = 1"
+        },
+        "analysis_templates_question_1_valid": {
+          "name": "analysis_templates_question_1_valid",
+          "value": "cardinality(\"analysis_templates\".\"questions\") < 1 OR\n          (\"analysis_templates\".\"questions\"[1] IS NOT NULL\n          AND length(\"analysis_templates\".\"questions\"[1]) BETWEEN 1 AND 500\n          AND \"analysis_templates\".\"questions\"[1] ~ '[^[:space:]]')"
+        },
+        "analysis_templates_question_2_valid": {
+          "name": "analysis_templates_question_2_valid",
+          "value": "cardinality(\"analysis_templates\".\"questions\") < 2 OR\n          (\"analysis_templates\".\"questions\"[2] IS NOT NULL\n          AND length(\"analysis_templates\".\"questions\"[2]) BETWEEN 1 AND 500\n          AND \"analysis_templates\".\"questions\"[2] ~ '[^[:space:]]')"
+        },
+        "analysis_templates_question_3_valid": {
+          "name": "analysis_templates_question_3_valid",
+          "value": "cardinality(\"analysis_templates\".\"questions\") < 3 OR\n          (\"analysis_templates\".\"questions\"[3] IS NOT NULL\n          AND length(\"analysis_templates\".\"questions\"[3]) BETWEEN 1 AND 500\n          AND \"analysis_templates\".\"questions\"[3] ~ '[^[:space:]]')"
+        },
+        "analysis_templates_question_4_valid": {
+          "name": "analysis_templates_question_4_valid",
+          "value": "cardinality(\"analysis_templates\".\"questions\") < 4 OR\n          (\"analysis_templates\".\"questions\"[4] IS NOT NULL\n          AND length(\"analysis_templates\".\"questions\"[4]) BETWEEN 1 AND 500\n          AND \"analysis_templates\".\"questions\"[4] ~ '[^[:space:]]')"
+        },
+        "analysis_templates_question_5_valid": {
+          "name": "analysis_templates_question_5_valid",
+          "value": "cardinality(\"analysis_templates\".\"questions\") < 5 OR\n          (\"analysis_templates\".\"questions\"[5] IS NOT NULL\n          AND length(\"analysis_templates\".\"questions\"[5]) BETWEEN 1 AND 500\n          AND \"analysis_templates\".\"questions\"[5] ~ '[^[:space:]]')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.ingestion_attempts": {
+      "name": "ingestion_attempts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "analysis_target_id": {
+          "name": "analysis_target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'processing'"
+        },
+        "received_count": {
+          "name": "received_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "saved_count": {
+          "name": "saved_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "rejected_count": {
+          "name": "rejected_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "error_message": {
+          "name": "error_message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "ingestion_attempts_target_id_idx": {
+          "name": "ingestion_attempts_target_id_idx",
+          "columns": [
+            {
+              "expression": "analysis_target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ingestion_attempts_analysis_target_id_analysis_targets_id_fk": {
+          "name": "ingestion_attempts_analysis_target_id_analysis_targets_id_fk",
+          "tableFrom": "ingestion_attempts",
+          "tableTo": "analysis_targets",
+          "columnsFrom": ["analysis_target_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ingestion_attempts_valid_status": {
+          "name": "ingestion_attempts_valid_status",
+          "value": "\"ingestion_attempts\".\"status\" IN ('processing', 'succeeded', 'failed')"
+        },
+        "ingestion_attempts_nonnegative_counts": {
+          "name": "ingestion_attempts_nonnegative_counts",
+          "value": "\"ingestion_attempts\".\"received_count\" >= 0\n        AND \"ingestion_attempts\".\"saved_count\" >= 0\n        AND \"ingestion_attempts\".\"rejected_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.qa_history": {
+      "name": "qa_history",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "analysis_target_id": {
+          "name": "analysis_target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "question": {
+          "name": "question",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "response": {
+          "name": "response",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "qa_history_target_created_at_idx": {
+          "name": "qa_history_target_created_at_idx",
+          "columns": [
+            {
+              "expression": "analysis_target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "qa_history_analysis_target_id_analysis_targets_id_fk": {
+          "name": "qa_history_analysis_target_id_analysis_targets_id_fk",
+          "tableFrom": "qa_history",
+          "tableTo": "analysis_targets",
+          "columnsFrom": ["analysis_target_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "qa_history_question_valid": {
+          "name": "qa_history_question_valid",
+          "value": "length(btrim(\"qa_history\".\"question\")) BETWEEN 1 AND 500"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.reviews": {
+      "name": "reviews",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "analysis_target_id": {
+          "name": "analysis_target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rating": {
+          "name": "rating",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_review_id": {
+          "name": "source_review_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewer_name": {
+          "name": "reviewer_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_date": {
+          "name": "review_date",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "review_url": {
+          "name": "review_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_metadata": {
+          "name": "source_metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "reviews_analysis_target_id_idx": {
+          "name": "reviews_analysis_target_id_idx",
+          "columns": [
+            {
+              "expression": "analysis_target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "reviews_target_source_review_id_unique": {
+          "name": "reviews_target_source_review_id_unique",
+          "columns": [
+            {
+              "expression": "analysis_target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_review_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"reviews\".\"source_review_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reviews_analysis_target_id_analysis_targets_id_fk": {
+          "name": "reviews_analysis_target_id_analysis_targets_id_fk",
+          "tableFrom": "reviews",
+          "tableTo": "analysis_targets",
+          "columnsFrom": ["analysis_target_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "reviews_rating_range": {
+          "name": "reviews_rating_range",
+          "value": "\"reviews\".\"rating\" BETWEEN 1 AND 5"
+        },
+        "reviews_text_not_empty": {
+          "name": "reviews_text_not_empty",
+          "value": "length(btrim(\"reviews\".\"text\")) > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.saved_analyses": {
+      "name": "saved_analyses",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "analysis_target_id": {
+          "name": "analysis_target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "saved_analyses_owner_id_idx": {
+          "name": "saved_analyses_owner_id_idx",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "saved_analyses_target_id_idx": {
+          "name": "saved_analyses_target_id_idx",
+          "columns": [
+            {
+              "expression": "analysis_target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "saved_analyses_analysis_target_id_analysis_targets_id_fk": {
+          "name": "saved_analyses_analysis_target_id_analysis_targets_id_fk",
+          "tableFrom": "saved_analyses",
+          "tableTo": "analysis_targets",
+          "columnsFrom": ["analysis_target_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "saved_analyses_name_valid": {
+          "name": "saved_analyses_name_valid",
+          "value": "length(btrim(\"saved_analyses\".\"name\")) > 0 AND length(\"saved_analyses\".\"name\") <= 200"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

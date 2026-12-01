@@ -410,6 +410,8 @@ describe('App', () => {
     render(<App />);
 
     await screen.findByRole('heading', { name: 'Export error analysis' });
+    // Finish the initial history request before assigning the export failure.
+    await screen.findByText('No saved questions yet.');
     vi.mocked(targetsApi.listQaHistory).mockReset();
     vi.mocked(targetsApi.listQaHistory).mockRejectedValueOnce(
       new Error('Q&A history unavailable'),

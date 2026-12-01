@@ -1,6 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { analysisTargets, savedAnalyses, qaHistory } from './schema.js';
+import {
+  analysisTargets,
+  analysisTemplates,
+  savedAnalyses,
+  qaHistory,
+} from './schema.js';
+
+describe('analysis template database schema', () => {
+  it('stores templates independently from targets with ordered questions and an owner index', () => {
+    const config = getTableConfig(analysisTemplates);
+    expect(config.name).toBe('analysis_templates');
+    expect(config.columns.map((column) => column.name)).toEqual([
+      'id',
+      'owner_id',
+      'name',
+      'questions',
+      'created_at',
+      'updated_at',
+    ]);
+    expect(config.columns.every((column) => column.notNull)).toBe(true);
+    expect(config.foreignKeys).toEqual([]);
+    expect(analysisTemplates.questions.getSQLType()).toBe('text[]');
+    expect(config.indexes.map((index) => index.config.name)).toContain(
+      'analysis_templates_owner_id_idx',
+    );
+    expect(config.checks.map((check) => check.name)).toEqual([
+      'analysis_templates_name_valid',
+      'analysis_templates_questions_shape',
+      ...[1, 2, 3, 4, 5].map(
+        (position) => `analysis_templates_question_${position}_valid`,
+      ),
+    ]);
+  });
+});
 
 describe('saved analysis database schema', () => {
   it('associates saved analyses with their target and enforces the name check', () => {

@@ -179,6 +179,47 @@ export const qaHistory = pgTable(
   ],
 );
 
+// A bounded array keeps question order and makes edits atomic without child rows.
+export const analysisTemplates = pgTable(
+  'analysis_templates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    name: text('name').notNull(),
+    questions: text('questions').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('analysis_templates_owner_id_idx').on(table.ownerId),
+    check(
+      'analysis_templates_name_valid',
+      sql`length(${table.name}) BETWEEN 1 AND 200 AND ${table.name} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'analysis_templates_questions_shape',
+      sql`cardinality(${table.questions}) BETWEEN 1 AND 5
+        AND array_ndims(${table.questions}) = 1
+        AND array_lower(${table.questions}, 1) = 1`,
+    ),
+    // Check each possible position, including null elements, at the DB boundary.
+    ...[1, 2, 3, 4, 5].map((position) =>
+      check(
+        `analysis_templates_question_${position}_valid`,
+        sql`cardinality(${table.questions}) < ${sql.raw(String(position))} OR
+          (${table.questions}[${sql.raw(String(position))}] IS NOT NULL
+          AND length(${table.questions}[${sql.raw(String(position))}]) BETWEEN 1 AND 500
+          AND ${table.questions}[${sql.raw(String(position))}] ~ '[^[:space:]]')`,
+      ),
+    ),
+  ],
+);
+
+export type AnalysisTemplate = typeof analysisTemplates.$inferSelect;
 export type AnalysisTarget = typeof analysisTargets.$inferSelect;
 export type Review = typeof reviews.$inferSelect;
 export type IngestionAttempt = typeof ingestionAttempts.$inferSelect;

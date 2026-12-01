@@ -362,6 +362,155 @@ Provider tests are mocked; verify semantic relevance with a live OpenAI request
 as part of acceptance. A larger set is shown only when the model identifies one
 within the bounded context, not whenever the complete dataset has many reviews.
 
+## Reusable analysis templates (S3-021, #119)
+
+Sign in and select **Analysis Templates** in the primary navigation beside
+**My Places**, or open `/analysis-templates` directly. No saved place or active
+analysis is required. Templates are retrieved from the backend on each visit
+and reload; they are not stored in local storage.
+
+- **Create template** opens a named question editor. Enter a name and one to
+  five questions, then select **Save template**.
+- The library displays each template's complete questions in saved order.
+  **Edit** retrieves its current backend record and lets you rename it, edit
+  questions, **Add question**, **Remove**, or **Move up / Move down** before saving.
+- The editor prevents blank values, enforces the backend length limits, and
+  disables removal of the final question and addition beyond five questions.
+  **Cancel** leaves the saved template unchanged. Failed saves retain the draft
+  so it can be corrected or retried.
+- **Delete** asks for confirmation before deleting the selected template.
+  Loading, empty, retryable list errors, operation errors, and successful saves
+  or deletions have separate visible states. Actions are disabled during writes.
+- Navigation and browser Back/Forward support the template page. Signing out
+  hides the library; switching Clerk accounts clears the prior account's view.
+
+`frontend/src/analysisTemplatesApi.ts` exports typed list/get/create/update/remove
+methods using the existing authenticated request helper, now shared through
+`apiClient.ts`. `AnalysisTemplates` owns the library's API interactions;
+`AnalysisTemplateForm` accepts initial values and save/cancel callbacks without
+depending on Clerk, a target, or the API. S3-022 can reuse these types and API
+methods for template selection in an analysis workspace.
+
+### Manual acceptance checks
+
+1. Apply the existing backend migrations, then start `npm run dev` in both
+   `backend/` and `frontend/` with the usual Clerk/database environment settings.
+2. Sign in, open **Analysis Templates**, create a template with two questions,
+   and reload. Verify the name and question order are restored.
+3. Edit the template: rename it, change text, add a question, move questions up
+   and down, and remove one. Save, reload, and verify the result. Try **Cancel**
+   on another edit and verify the saved values remain unchanged.
+4. Try a whitespace-only name or question. Verify saving is rejected. Add five
+   questions and verify **Add question** is disabled; reduce to one and verify
+   its **Remove** button is disabled.
+5. Select **Delete**, cancel the confirmation, and verify the template remains.
+   Confirm deletion, reload, and verify it is absent.
+6. Stop the backend to test loading failures and retry. Interrupt a save to
+   verify the draft and error remain visible. Restart the backend and retry.
+7. Sign in with another account and verify the first account's templates are
+   absent. Return to **My Places** and check review filters, Q&A, saved-analysis
+   management, and CSV/Markdown export still work.
+
+Only saved edits persist; unsaved drafts are discarded when leaving the page.
+Concurrent edits use the backend's last-write-wins behavior. Template execution
+and saved execution results remain separate S3-022 and S3-023 work.
+
+### Authenticated API
+
+Templates belong to the authenticated Clerk user and are independent of saved
+analyses and AnalysisTargets. All endpoints require a valid Clerk session:
+
+| Method | Path | Body | Success |
+| --- | --- | --- | --- |
+| `POST` | `/api/analysis-templates` | `name` and `questions` | `201 { "template": ... }` |
+| `GET` | `/api/analysis-templates` | None | `200 { "templates": [...] }` |
+| `GET` | `/api/analysis-templates/:templateId` | None | `200 { "template": ... }` |
+| `PATCH` | `/api/analysis-templates/:templateId` | `name`, `questions`, or both | `200 { "template": ... }` |
+| `DELETE` | `/api/analysis-templates/:templateId` | None | `204`, empty body |
+
+Example create body:
+
+```json
+{
+  "name": "Service and value",
+  "questions": [
+    "What do reviewers say about service?",
+    "Do reviewers consider this good value?"
+  ]
+}
+```
+
+Each returned template contains `id` (UUID), `name`, `questions` (ordered string
+array), `createdAt`, and `updatedAt` (ISO date-time strings). Owner IDs are not
+exposed in responses. Lists contain only the caller's templates, newest first
+by creation time, then UUID ascending for ties. An empty list is
+`{ "templates": [] }`.
+
+- Names must contain 1–200 characters after trimming, consistent with saved
+  analysis names. Each question must contain 1–500 characters after trimming,
+  consistent with existing review Q&A. API length checks use JavaScript string
+  length (UTF-16 code units).
+- Templates require 1–5 questions. Blank or whitespace-only strings, nulls,
+  incorrect types, and embedded null characters are rejected. Surrounding
+  whitespace is removed without changing question order. Duplicate names and
+  duplicate questions are permitted.
+- Create requires both fields. PATCH requires at least one field and leaves
+  omitted fields unchanged. A supplied `questions` array replaces the entire
+  collection atomically in its supplied order; use it to add, edit, remove, or
+  reorder questions. Concurrent edits to the same field use last-write-wins.
+- Unknown body fields, including `ownerId`, `userId`, `id`, timestamps, and
+  `analysisTargetId`, are rejected. Ownership always comes from Clerk, and every
+  read, update, and delete is filtered by that owner in SQL.
+
+Errors use `{ "error": "message" }`: `400` for invalid input or a malformed
+template UUID, `401` for a missing/invalid session, `404` with
+`Analysis template was not found.` for either a missing template or one owned
+by another user, and `500` with a generic message for unexpected failures.
+Invalid edits do not change existing data. Deleting an already deleted
+template also returns `404`.
+
+### Persistence and migration
+
+`backend/src/db/schema.ts` defines `analysis_templates`:
+
+| Column | PostgreSQL type | Behavior |
+| --- | --- | --- |
+| `id` | `uuid` | Primary key, generated by PostgreSQL |
+| `owner_id` | `text` | Required Clerk user ID; indexed |
+| `name` | `text` | Required nonblank name, at most 200 characters |
+| `questions` | `text[]` | Required one-dimensional, one-based array of 1–5 nonnull, nonblank questions, each at most 500 characters |
+| `created_at` | `timestamptz` | Required, defaults to `now()`; unchanged by edits |
+| `updated_at` | `timestamptz` | Required, defaults to `now()`; repository refreshes it on edits |
+
+Database CHECK constraints enforce name length/nonblank content, array shape
+and cardinality, and each question's nullability, length, and nonblank content.
+A single row keeps question ordering explicit and replacement atomic without
+question joins or position maintenance. There is no target foreign key;
+deleting an analysis target does not delete templates.
+
+Generated migration `backend/drizzle/0007_analysis_templates.sql`, its snapshot,
+and the appended journal entry add only the new table and owner index. Earlier
+migrations and existing tables are preserved. Apply with `cd backend && npm run
+db:migrate` against the intended database; use a separate `TEST_DATABASE_URL`
+for tests.
+
+S3-022 can load an owned template by UUID through
+`requireAnalysisTemplateForOwner` and execute its questions in array order
+against an independently authorized target. S3-023 can add execution records
+referencing the template UUID and snapshot the ordered questions/name at run
+time so later edits or deletion do not rewrite historical results. Neither
+execution nor result persistence is implemented here; template CRUD makes no
+OpenAI or review-provider requests.
+
+Automated tests in `backend/src/analysisTemplates/` exercise CRUD through the
+production app/error handler with mocked Clerk identity and real PostgreSQL,
+fresh-connection persistence, question edits/order, boundaries and invalid
+payloads, cross-user isolation, target independence, and direct database
+constraint failures. `backend/src/db/schema.test.ts` also checks the schema.
+Frontend tests cover authenticated API contracts, CRUD interactions, reloads,
+question ordering and validation, confirmation/cancellation, API failures,
+expired sessions, stale requests, account changes, and application navigation.
+
 ## Code quality and tests
 
 Run these inside `frontend/` or `backend/`:

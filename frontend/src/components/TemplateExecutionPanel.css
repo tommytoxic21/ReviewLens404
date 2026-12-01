@@ -47,3 +47,19 @@
   font-weight: 650;
   color: #627085;
 }
+
+.saved-template-runs {
+  list-style: none;
+  padding: 0;
+}
+
+.saved-template-runs > li {
+  border: 1px solid #e2e7ee;
+  border-radius: 9px;
+  padding: 18px;
+  margin: 16px 0;
+}
+
+.saved-template-runs h4 {
+  margin: 0;
+}

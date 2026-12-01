@@ -1,4 +1,5 @@
 import type { ReviewQaResult } from '../qa/openAiReviewQa.js';
+import type { TemplateExecution } from '../analysisTemplates/templateExecutionService.js';
 import type { SupportingReviewEvidence } from '../qa/qaService.js';
 import { sql } from 'drizzle-orm';
 import {
@@ -219,6 +220,40 @@ export const analysisTemplates = pgTable(
   ],
 );
 
+export const templateRuns = pgTable(
+  'template_runs',
+  {
+    id: uuid('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    analysisTargetId: uuid('analysis_target_id')
+      .notNull()
+      .references(() => analysisTargets.id, { onDelete: 'cascade' }),
+    execution: jsonb('execution').$type<TemplateExecution>().notNull(),
+    completedAt: timestamp('completed_at', {
+      withTimezone: true,
+      mode: 'date',
+    }).notNull(),
+    // Null means generated on the server but not yet added to saved results.
+    savedAt: timestamp('saved_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    index('template_runs_owner_target_completed_idx').on(
+      table.ownerId,
+      table.analysisTargetId,
+      table.completedAt,
+    ),
+    check(
+      'template_runs_execution_valid',
+      sql`coalesce(
+      jsonb_typeof(${table.execution}) = 'object'
+      AND ${table.execution}->>'id' = ${table.id}::text
+      AND ${table.execution}->>'analysisTargetId' = ${table.analysisTargetId}::text
+      AND ${table.execution}->>'status' IN ('completed', 'partial_failure', 'failed'), false)`,
+    ),
+  ],
+);
+
+export type TemplateRun = typeof templateRuns.$inferSelect;
 export type AnalysisTemplate = typeof analysisTemplates.$inferSelect;
 export type AnalysisTarget = typeof analysisTargets.$inferSelect;
 export type Review = typeof reviews.$inferSelect;

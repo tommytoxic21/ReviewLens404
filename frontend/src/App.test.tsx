@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react';
 import App from './App';
 import { targetsApi } from './targetsApi';
-import { analysisTemplatesApi } from './analysisTemplatesApi';
+import { analysisTemplatesApi, templateRunsApi } from './analysisTemplatesApi';
 import type {
   AnalysisTarget,
   QaHistoryEntry,
@@ -24,6 +24,12 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('./analysisTemplatesApi', () => ({
   analysisTemplatesApi: { list: vi.fn(), execute: vi.fn() },
+  templateRunsApi: {
+    list: vi.fn(),
+    get: vi.fn(),
+    save: vi.fn(),
+    remove: vi.fn(),
+  },
 }));
 
 vi.mock('@clerk/clerk-react', () => ({
@@ -99,6 +105,7 @@ function makeQaHistoryEntry(targetId: string, answer: string): QaHistoryEntry {
 }
 
 beforeEach(() => {
+  vi.mocked(templateRunsApi.list).mockResolvedValue([]);
   vi.mocked(analysisTemplatesApi.list).mockResolvedValue([]);
   vi.mocked(targetsApi.listReviews).mockReset();
   mockReviewDatasets();

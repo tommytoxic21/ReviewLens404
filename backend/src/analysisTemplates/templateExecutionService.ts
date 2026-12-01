@@ -20,8 +20,7 @@ export type TemplateQuestionResult = {
   | { status: 'failed'; error: { code: 'QUESTION_FAILED'; message: string } }
 );
 
-// Serializable snapshots, ready for a future execution-history record. No run
-// or question results are persisted in S3-022.
+// Serializable execution snapshot. The API stages it server-side for an explicit save.
 export interface TemplateExecution {
   id: string;
   template: {

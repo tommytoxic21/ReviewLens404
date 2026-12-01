@@ -1,3 +1,4 @@
+import { annotateHistoricalReview } from './historicalEvidence.js';
 import { asc, eq } from 'drizzle-orm';
 import type { AuthenticationContext } from '../authentication.js';
 import type { Database } from '../db/client.js';
@@ -69,23 +70,9 @@ export async function listQaHistoryForOwnedTarget(
     response: {
       ...entry.response,
       ...(entry.response.supportingReviews && {
-        supportingReviews: entry.response.supportingReviews.map((snapshot) => {
-          const current = currentById.get(snapshot.id);
-          if (!current || snapshot.analysisTargetId !== target.id) {
-            return { ...snapshot, availability: 'unavailable' as const };
-          }
-          if (
-            current.text !== snapshot.text ||
-            current.rating !== snapshot.rating ||
-            current.reviewDate !== snapshot.reviewedAt ||
-            current.reviewerName !== snapshot.reviewerName ||
-            current.reviewUrl !== snapshot.reviewUrl ||
-            current.sourceReviewId !== snapshot.sourceReviewId
-          ) {
-            return { ...snapshot, availability: 'changed' as const };
-          }
-          return snapshot;
-        }),
+        supportingReviews: entry.response.supportingReviews.map((snapshot) =>
+          annotateHistoricalReview(snapshot, target.id, currentById),
+        ),
       }),
     },
   }));

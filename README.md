@@ -413,8 +413,8 @@ methods for template selection in an analysis workspace.
 
 Only saved edits persist; unsaved drafts are discarded when leaving the page.
 Concurrent edits use the backend's last-write-wins behavior. Template execution
-is available in the analysis workspace (S3-022, below). Saving execution results
-remains separate S3-023 work.
+and saving historical results are available in the analysis workspace (S3-022
+and S3-023, below).
 
 ### Authenticated API
 
@@ -495,13 +495,12 @@ migrations and existing tables are preserved. Apply with `cd backend && npm run
 db:migrate` against the intended database; use a separate `TEST_DATABASE_URL`
 for tests.
 
-S3-022 can load an owned template by UUID through
-`requireAnalysisTemplateForOwner` and execute its questions in array order
-against an independently authorized target. S3-023 can add execution records
-referencing the template UUID and snapshot the ordered questions/name at run
-time so later edits or deletion do not rewrite historical results. Template CRUD
-makes no OpenAI or review-provider requests; only the explicit S3-022 execution
-action invokes the existing Q&A model. Execution results are not yet persisted.
+S3-022 loads an owned template through `requireAnalysisTemplateForOwner` and
+executes its questions in order against an independently authorized target.
+S3-023 stores independent execution snapshots so template edits or deletion
+cannot rewrite historical results. Template CRUD and saved-result operations
+make no OpenAI or review-provider requests; only explicit template execution
+invokes the existing Q&A model.
 
 Automated tests in `backend/src/analysisTemplates/` exercise CRUD through the
 production app/error handler with mocked Clerk identity and real PostgreSQL,
@@ -526,8 +525,9 @@ execution indicator. Results appear together when the run finishes, in original
 question order. Each question shows an answer, an insufficient-evidence response,
 or an individual failure. Successful answers remain visible when other questions
 fail. Representative evidence and larger supporting-review sets use the existing
-`SupportingEvidence` and `ReviewCard` components. These are transient results;
-they are not saved to ordinary Q&A history or included in its exports.
+`SupportingEvidence` and `ReviewCard` components. Choose **Save result** to add
+a run to **Saved Template Results** (S3-023). Template results remain separate
+from ordinary Q&A history and its exports.
 
 ### Execution API contract
 
@@ -542,7 +542,7 @@ entirely failed runs. `execution` contains:
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Generated UUID identifying this in-memory run; no saved lookup endpoint exists |
+| `id` | Server-generated UUID identifying the execution and its persisted snapshot |
 | `template` | Snapshot of `id`, `name`, ordered `questions`, and `updatedAt` |
 | `analysisTargetId` | Authorized dataset's target UUID |
 | `dataset` | `totalReviews` and `reviewsUsed` for the bounded context at run start |
@@ -557,8 +557,8 @@ Each successful question result contains `status: "answered"` or
 response, not an execution failure. Failed questions contain `status: "failed"`
 and `error: { "code": "QUESTION_FAILED", "message": "..." }` instead of a
 response. Their safe error message does not expose provider or database details.
-The template/question/evidence snapshots and run UUID can be persisted by S3-023
-without changing the response contract.
+The server stores this snapshot before returning it. S3-023 saves and reopens
+the same contract without accepting client-generated answers.
 
 Preflight failures use `{ "error": "message" }`: `400` for malformed IDs or
 bodies/extra fields; `401` for an absent/invalid session; `404` for missing or
@@ -587,7 +587,8 @@ supporting evidence. Concurrent edits to templates or additional reviews do not
 change the run's original questions/context.
 
 Execution does not import or modify reviews, templates, saved analyses, ingestion
-attempts, or Q&A history. No database migration or additional dependency is needed.
+attempts, or Q&A history. S3-023 adds a server-owned execution record; apply its
+migration before running templates. No additional dependency is needed.
 There are no background jobs, automatic retries, or streaming per-question progress.
 The existing provider timeout is 30 seconds per question; a five-question run may
 take roughly 150 seconds plus database/network overhead. Deployment proxies must
@@ -595,7 +596,8 @@ allow a request of that duration. Re-running executes all questions again and ca
 incur additional model usage. Navigation aborts the browser request and discards
 late responses; it does not guarantee cancellation of server-side AI work.
 Results are cleared on target/analysis changes, template selection changes,
-navigation away, or page reload. Saved execution history remains S3-023.
+navigation away, or page reload. Explicitly saved results can be reopened from
+**Saved Template Results** afterward.
 
 ### Manual verification
 
@@ -619,6 +621,131 @@ unchanged persisted data. Frontend tests cover API serialization, previews,
 pending/duplicate submission behavior, result/evidence display, errors/retries,
 and stale responses during target switches. Live model semantic behavior is not
 established by mocked tests.
+
+## Save and reopen template results (S3-023)
+
+In an analysis workspace, run a template and choose **Save result** below its
+answers. Completed, partially completed, and entirely failed runs can all be
+saved. The button disables during saving and after success; failures preserve
+the generated answers for retry. **Saved Template Results** lists that analysis's
+saved runs newest execution first, showing the original template name, execution
+date, and completion status. Choose **Open result** to reopen or **Delete result**
+to delete after confirmation. This section works even after every template has
+been deleted or the analysis no longer has reviews.
+
+New results, results saved in the current session, and reopened historical results
+are explicitly labeled. Both views reuse `TemplateExecutionResults`,
+`SupportingEvidence`, and `ReviewCard`. Changing analyses cancels pending browser
+requests and resets views; late responses cannot appear under another analysis.
+Loading, empty, retryable failure, and success states are provided. No browser
+storage is used. Saved results are fetched from PostgreSQL after reload.
+
+### Saved-result API contract
+
+All routes require a valid Clerk session. The common prefix below is
+`/api/analysis-targets/:targetId/template-runs`; use the analysis target UUID,
+not the saved-analysis UUID.
+
+| Method / suffix | Request | Response |
+| --- | --- | --- |
+| `POST /` | `{ "executionId": "<server-generated-run-uuid>" }` only | `200 { "run": { "execution": <TemplateExecution>, "savedAt": "<ISO timestamp>" } }` |
+| `GET /` | No body | `200 { "runs": [{ "id", "templateName", "status", "completedAt", "savedAt" }] }` |
+| `GET /:runId` | No body | `200 { "run": { "execution": <TemplateExecution>, "savedAt": "<ISO timestamp>" } }` |
+| `DELETE /:runId` | No body | `204`, empty body |
+
+`TemplateExecution` is the complete S3-022 contract described above. Timestamps
+are ISO strings. The summary list excludes unsaved executions. POST is atomic
+and idempotent: repeated or simultaneous saves return the same record and original
+`savedAt`. Deleting a run removes it permanently; submitting its old ID cannot
+recreate it. GET retrieves saved runs only. No endpoint accepts client-provided
+answers, evidence, questions, owner IDs, or execution metadata. Saving and reopening
+never call the AI model, including when the backend has no AI configuration.
+
+Errors use the existing `{ "error": "message" }` envelope: `400` for malformed
+UUIDs or invalid save payloads (including extra fields), `401` for missing/invalid
+sessions, `404` for nonexistent, unsaved-on-read/delete, wrong-target, or
+other-user resources, and a generic `500` for unexpected storage failures.
+Every operation verifies the analysis owner; individual operations also require
+the run owner and matching target. Save/delete include the target ownership
+predicate in the mutation itself. A guessed run ID never grants access.
+
+### Persistence, provenance, and historical evidence
+
+Generated migration `backend/drizzle/0008_template_runs.sql`, its Drizzle snapshot,
+and the appended journal entry add only `template_runs`:
+
+| Column | Type / behavior |
+| --- | --- |
+| `id` | UUID primary key, generated by the execution service |
+| `owner_id` | Required authenticated Clerk user ID |
+| `analysis_target_id` | Required target UUID; foreign key with `ON DELETE CASCADE` |
+| `execution` | Required JSONB containing the complete server-generated execution snapshot |
+| `completed_at` | Required execution timestamp, used for ordering |
+| `saved_at` | Nullable timestamp; null until the user explicitly saves |
+
+The owner/target/completion index supports scoped listing. A CHECK constraint
+requires an object with matching run/target IDs and a valid execution status.
+The JSONB snapshot preserves template name/UUID/version timestamp, original
+ordered questions, generated answers, representative excerpts, full supporting
+reviews and their metadata, per-question statuses/errors, context counts, and
+start/completion timestamps. There is no template foreign key: rename, question
+edits, and template deletion cannot affect an existing snapshot.
+
+The execution endpoint stages a server-generated snapshot before returning its
+ID. Saving only marks that row as saved, so client answers are never trusted and
+there is no second AI request. If staging fails, execution returns the generic
+storage error rather than a result that cannot be saved. Saving a staged run is
+safe to retry after a lost response. Browser cancellation does not guarantee
+server-side cancellation of a run or a save; reloading saved history reconciles
+an uncertain save outcome.
+
+Reads reuse ordinary Q&A's historical evidence comparison. Saved text and metadata
+stay intact; representative evidence and supporting reviews are annotated
+`changed` or `unavailable` when current rows differ or disappear after re-ingestion.
+These are read-time annotations, not mutations to stored snapshots. Insufficient
+evidence and individual failures retain their original meaning.
+
+Deleting a saved result affects only that run. Deleting an analysis target cascades
+to both saved and unsaved runs, following the existing target lifecycle. Templates,
+reviews, ordinary Q&A history, and saved analyses are otherwise untouched. A
+**Save As** analysis copy has its own target and starts with no template-run history.
+
+Apply with `cd backend && npm run db:migrate`. Existing tables, data, and migrations
+are preserved. Use a separate `TEST_DATABASE_URL` for automated tests. The existing
+full test and coverage commands below cover real PostgreSQL persistence and
+restoration, partial runs, template deletion, changed/deleted review snapshots,
+concurrent saves, ownership/authentication, malformed payloads, deletion/cascades,
+API failures, UI retries, duplicate clicks, and analysis-switch races. AI is mocked.
+
+### Manual verification
+
+1. Apply migrations, start both development servers, sign in, and open an owned
+   analysis with successfully ingested reviews. Create/select a multi-question
+   template, run it, and verify ordered answers and evidence.
+2. Choose **Save result**. Verify the success message, disabled saved button, and
+   new history entry with the original name, date, and status. Reload, reopen
+   the same analysis, and choose **Open result**. Verify answers, order, and
+   expandable supporting reviews are restored with the historical label.
+3. Watch browser network traffic: saving sends only the execution ID; reopening
+   sends GET for the saved run, never POST to `template-executions` or Q&A. Stop
+   and restart the backend without its OpenAI key and verify saved runs still open.
+4. Rename/edit and then delete the original template. Return to the same analysis
+   and verify the historical name, questions, and answers are unchanged.
+5. Re-import a changed review dataset and reopen a run. Where evidence changed
+   or disappeared, verify historical notices and the original saved text remain.
+6. Cancel result deletion and confirm nothing changes. Confirm deletion, reload,
+   and verify only that result disappeared; the template, reviews, and Q&A remain.
+7. Switch analyses while opening/saving, and test unavailable API/session errors.
+   Verify no stale result appears in another analysis and failures permit retry.
+   Sign in as another user and verify the first user's runs are inaccessible.
+8. Use automated tests for deterministic partial AI failures and storage failures;
+   save/reopen partial results and confirm successful questions are preserved.
+
+Current limits: saved lists are not paginated. Unsaved server snapshots are hidden
+from history but retained until their analysis target is deleted; no TTL, cleanup
+job, or draft recovery UI is introduced. Only explicit saves are browseable after
+navigation. Template-run exports and live cross-tab synchronization are not part
+of this story. Existing model/context limits still apply when generating a run.
 
 ## Code quality and tests
 

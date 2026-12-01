@@ -9,6 +9,7 @@ import { AnalysisTargetAccessError } from './analysisTargets/analysisTargetRepos
 import { AnalysisTargetValidationError } from './analysisTargets/analysisTargetValidation.js';
 import { AnalysisTemplateAccessError } from './analysisTemplates/analysisTemplateRepository.js';
 import { AnalysisTemplateValidationError } from './analysisTemplates/analysisTemplateValidation.js';
+import { TemplateRunError } from './analysisTemplates/templateRunRepository.js';
 import { IngestionError } from './ingestion/ingestionService.js';
 import { ReviewQaError } from './qa/qaService.js';
 import { ReviewFilterValidationError } from './reviews/reviewFilters.js';
@@ -46,7 +47,8 @@ export function buildApp(options: BuildAppOptions = {}) {
       error instanceof SavedAnalysisAccessError ||
       error instanceof SavedAnalysisValidationError ||
       error instanceof AnalysisTemplateAccessError ||
-      error instanceof AnalysisTemplateValidationError
+      error instanceof AnalysisTemplateValidationError ||
+      error instanceof TemplateRunError
     ) {
       return reply.code(error.statusCode).send({ error: error.message });
     }

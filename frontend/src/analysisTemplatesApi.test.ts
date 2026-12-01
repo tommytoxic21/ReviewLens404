@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { analysisTemplatesApi } from './analysisTemplatesApi';
+import { analysisTemplatesApi, templateRunsApi } from './analysisTemplatesApi';
 
 const template = {
   id: 'template/id',
@@ -14,6 +14,60 @@ const json = (value: unknown, status = 200) =>
 afterEach(() => vi.unstubAllGlobals());
 
 describe('analysis template API client', () => {
+  it('saves by execution ID only and lists, reopens, and deletes saved snapshots without executing AI', async () => {
+    const run = {
+      execution: { id: 'run/id' },
+      savedAt: '2026-12-01T00:00:00Z',
+    };
+    const summary = { id: 'run/id', templateName: 'Original name' };
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ run }))
+      .mockResolvedValueOnce(json({ runs: [summary] }))
+      .mockResolvedValueOnce(json({ run }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    const signal = new AbortController().signal;
+    expect(
+      await templateRunsApi.save('session', 'target/id', 'run/id', signal),
+    ).toEqual(run);
+    expect(await templateRunsApi.list('session', 'target/id', signal)).toEqual([
+      summary,
+    ]);
+    expect(
+      await templateRunsApi.get('session', 'target/id', 'run/id', signal),
+    ).toEqual(run);
+    await expect(
+      templateRunsApi.remove('session', 'target/id', 'run/id', signal),
+    ).resolves.toBeUndefined();
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer session',
+    };
+    expect(fetch.mock.calls).toEqual([
+      [
+        '/api/analysis-targets/target%2Fid/template-runs',
+        {
+          method: 'POST',
+          body: JSON.stringify({ executionId: 'run/id' }),
+          signal,
+          headers,
+        },
+      ],
+      [
+        '/api/analysis-targets/target%2Fid/template-runs',
+        { signal, cache: 'no-store', headers },
+      ],
+      [
+        '/api/analysis-targets/target%2Fid/template-runs/run%2Fid',
+        { signal, cache: 'no-store', headers },
+      ],
+      [
+        '/api/analysis-targets/target%2Fid/template-runs/run%2Fid',
+        { method: 'DELETE', signal, headers },
+      ],
+    ]);
+  });
   it('executes only a saved template ID against the encoded target and supports cancellation', async () => {
     const execution = {
       id: 'run-id',

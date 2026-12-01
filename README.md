@@ -362,7 +362,60 @@ Provider tests are mocked; verify semantic relevance with a live OpenAI request
 as part of acceptance. A larger set is shown only when the model identifies one
 within the bounded context, not whenever the complete dataset has many reviews.
 
-## Reusable analysis templates — backend (S3-021, #119)
+## Reusable analysis templates (S3-021, #119)
+
+Sign in and select **Analysis Templates** in the primary navigation beside
+**My Places**, or open `/analysis-templates` directly. No saved place or active
+analysis is required. Templates are retrieved from the backend on each visit
+and reload; they are not stored in local storage.
+
+- **Create template** opens a named question editor. Enter a name and one to
+  five questions, then select **Save template**.
+- The library displays each template's complete questions in saved order.
+  **Edit** retrieves its current backend record and lets you rename it, edit
+  questions, **Add question**, **Remove**, or **Move up / Move down** before saving.
+- The editor prevents blank values, enforces the backend length limits, and
+  disables removal of the final question and addition beyond five questions.
+  **Cancel** leaves the saved template unchanged. Failed saves retain the draft
+  so it can be corrected or retried.
+- **Delete** asks for confirmation before deleting the selected template.
+  Loading, empty, retryable list errors, operation errors, and successful saves
+  or deletions have separate visible states. Actions are disabled during writes.
+- Navigation and browser Back/Forward support the template page. Signing out
+  hides the library; switching Clerk accounts clears the prior account's view.
+
+`frontend/src/analysisTemplatesApi.ts` exports typed list/get/create/update/remove
+methods using the existing authenticated request helper, now shared through
+`apiClient.ts`. `AnalysisTemplates` owns the library's API interactions;
+`AnalysisTemplateForm` accepts initial values and save/cancel callbacks without
+depending on Clerk, a target, or the API. S3-022 can reuse these types and API
+methods for template selection in an analysis workspace.
+
+### Manual acceptance checks
+
+1. Apply the existing backend migrations, then start `npm run dev` in both
+   `backend/` and `frontend/` with the usual Clerk/database environment settings.
+2. Sign in, open **Analysis Templates**, create a template with two questions,
+   and reload. Verify the name and question order are restored.
+3. Edit the template: rename it, change text, add a question, move questions up
+   and down, and remove one. Save, reload, and verify the result. Try **Cancel**
+   on another edit and verify the saved values remain unchanged.
+4. Try a whitespace-only name or question. Verify saving is rejected. Add five
+   questions and verify **Add question** is disabled; reduce to one and verify
+   its **Remove** button is disabled.
+5. Select **Delete**, cancel the confirmation, and verify the template remains.
+   Confirm deletion, reload, and verify it is absent.
+6. Stop the backend to test loading failures and retry. Interrupt a save to
+   verify the draft and error remain visible. Restart the backend and retry.
+7. Sign in with another account and verify the first account's templates are
+   absent. Return to **My Places** and check review filters, Q&A, saved-analysis
+   management, and CSV/Markdown export still work.
+
+Only saved edits persist; unsaved drafts are discarded when leaving the page.
+Concurrent edits use the backend's last-write-wins behavior. Template execution
+and saved execution results remain separate S3-022 and S3-023 work.
+
+### Authenticated API
 
 Templates belong to the authenticated Clerk user and are independent of saved
 analyses and AnalysisTargets. All endpoints require a valid Clerk session:
@@ -454,8 +507,9 @@ production app/error handler with mocked Clerk identity and real PostgreSQL,
 fresh-connection persistence, question edits/order, boundaries and invalid
 payloads, cross-user isolation, target independence, and direct database
 constraint failures. `backend/src/db/schema.test.ts` also checks the schema.
-Frontend template listing, creation, editing, reordering, deletion, and API
-integration remain to be implemented.
+Frontend tests cover authenticated API contracts, CRUD interactions, reloads,
+question ordering and validation, confirmation/cancellation, API failures,
+expired sessions, stale requests, account changes, and application navigation.
 
 ## Code quality and tests
 

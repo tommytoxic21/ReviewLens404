@@ -24,6 +24,7 @@ import type { ExportFormat } from './analysisExport';
 import ReviewBrowser from './components/ReviewBrowser';
 import './App.css';
 import ReviewQA from './components/ReviewQA';
+import AnalysisTemplates from './components/AnalysisTemplates';
 
 function Workspace() {
   const { getToken } = useAuth();
@@ -854,6 +855,54 @@ function Workspace() {
   );
 }
 
+function AuthenticatedContent() {
+  const { userId } = useAuth();
+  const [templatesOpen, setTemplatesOpen] = useState(
+    () => window.location.pathname === '/analysis-templates',
+  );
+
+  useEffect(() => {
+    const onPopState = () =>
+      setTemplatesOpen(window.location.pathname === '/analysis-templates');
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+      return;
+    event.preventDefault();
+    window.history.pushState({}, '', event.currentTarget.pathname);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  return (
+    <>
+      <nav className="app-nav" aria-label="Primary">
+        <a
+          href="/"
+          aria-current={!templatesOpen ? 'page' : undefined}
+          onClick={navigate}
+        >
+          My Places
+        </a>
+        <a
+          href="/analysis-templates"
+          aria-current={templatesOpen ? 'page' : undefined}
+          onClick={navigate}
+        >
+          Analysis Templates
+        </a>
+      </nav>
+      {templatesOpen ? (
+        <AnalysisTemplates key={userId} />
+      ) : (
+        <Workspace key={userId} />
+      )}
+    </>
+  );
+}
+
 export default function App() {
   return (
     <>
@@ -886,7 +935,7 @@ export default function App() {
         </main>
       </SignedOut>
       <SignedIn>
-        <Workspace />
+        <AuthenticatedContent />
       </SignedIn>
     </>
   );

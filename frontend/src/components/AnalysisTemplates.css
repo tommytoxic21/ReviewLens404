@@ -1,0 +1,97 @@
+.template-list {
+  display: grid;
+  gap: 20px;
+}
+
+.template-card h2,
+.template-card__questions li {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.template-card__questions {
+  padding-left: 24px;
+  margin: 0 0 24px;
+}
+
+.template-card__questions li + li {
+  margin-top: 12px;
+}
+
+.template-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.template-form .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.template-form__questions {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 24px;
+}
+
+.template-form__questions li {
+  margin: 24px 0;
+}
+
+.template-form textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 90px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 12px;
+  color: #172334;
+  background: #fff;
+  font: inherit;
+}
+
+.template-form__footer {
+  margin-top: 28px;
+}
+
+.app-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 24px 0;
+}
+
+.app-nav a {
+  color: #526276;
+  padding: 10px 14px;
+  border-radius: 9px;
+  text-decoration: none;
+  font-weight: 650;
+}
+
+.app-nav a[aria-current='page'],
+.app-nav a:hover {
+  background: #eaf0ff;
+  color: #304fab;
+}
+
+@media (max-width: 600px) {
+  .analysis-templates .page-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .analysis-templates .panel {
+    padding: 20px;
+  }
+}
